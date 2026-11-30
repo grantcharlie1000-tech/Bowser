@@ -20,3 +20,9 @@ Rust production code is the module graph from `src/lib.rs`, `src/main.rs` and `b
 ## Tests
 
 `cargo test --locked` (default features): 3,385 passed, 0 failed, 44 ignored. Library tests ran in 50.8 s; the whole command took 1 min 24 s after a 3 min 23 s build.
+
+## Release binary
+
+`cargo build --release --locked --features html-chrome-default` (as shipped) at `8bd7362f6`: `bowser.exe` is 10,582,016 bytes, SHA-256 `a77d9e33307d233f5b1e810dd7a2e68fbe4dfbbd5fab0b45ecf30117d9ae20d2`. The build took 15 min 45 s while other builds were running.
+
+Startup is measured at the end with `tools/measure/paired-startup.ps1`, baseline and candidate alternating on a quiet machine. `benchmarks/perf-probe.ps1 -Mode startup` reports its event columns as `n/a` with this build, because it reads Bowser's event log before Bowser writes it at shutdown.
