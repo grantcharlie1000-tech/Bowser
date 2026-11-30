@@ -34,3 +34,6 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+[dev-dependencies]
+proptest = { version = "1.9.0", default-features = false, features = ["std"] }
+

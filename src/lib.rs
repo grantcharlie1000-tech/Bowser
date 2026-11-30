@@ -92,4 +92,10 @@ mod extension_update_model;
 #[cfg(test)]
 mod extension_window_probe;
 
+#[cfg(test)]
+mod invariants;
+
+#[cfg(test)]
+mod regressions;
+
 mod web_app_lifecycle;
