@@ -23,7 +23,7 @@ use url::Url;
 use crate::{
     address_settings::AddressSettings,
     address_suggest::{self, MarkSource, TypedHistory},
-    blocker::{Blocker, BlockerState},
+    blocker::{self, BlockerState},
     bookmarks::BookmarkStore,
     chrome::layout,
     chrome_host::{self, protocol},
@@ -194,7 +194,7 @@ fn large_user_list() -> String {
 /// some to listed hosts, some long tracking addresses, a few that a substring rule matches.
 fn request_mix() -> Vec<(String, &'static str)> {
     let mut rng = Rng(7);
-    let listed: Vec<&str> = crate::blocker::BUILTIN_LIST
+    let listed: Vec<&str> = blocker::BUILTIN_LIST
         .lines()
         .filter_map(|line| line.strip_prefix("||")?.strip_suffix('^'))
         .filter(|rule| !rule.contains(['/', '*', '$']))
@@ -224,25 +224,46 @@ fn request_mix() -> Vec<(String, &'static str)> {
 
 fn noop_wake() {}
 
+/// The blocker of a profile whose blocker folder is `dir`, built the way a launch builds it: the
+/// built-in lists at once, the lists in the folder on a worker.
+fn blocker_state(dir: &Path) -> BlockerState {
+    let mut state = BlockerState::load_deferred(dir, &[], noop_wake);
+    while state.building() {
+        if !state.take_built() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    state
+}
+
 fn blocker_benches() {
     let requests = request_mix();
-    let builtin = BlockerState::new(Blocker::from_lists(None), &[]);
-    let large_list = large_user_list();
-    let large = BlockerState::new(Blocker::from_lists(Some(&large_list)), &[]);
+    let dir = temp_dir("blocker");
+    let large_dir = temp_dir("blocker-large");
+    std::fs::write(large_dir.join(blocker::USER_LIST_NAME), large_user_list()).expect("filters.txt");
+    let builtin = blocker_state(&dir);
+    let large = blocker_state(&large_dir);
 
     for (name, state) in [("blocker_request_builtin", &builtin), ("blocker_request_large_list", &large)] {
         let blocked = requests.iter().filter(|(url, page)| state.should_block(url, page)).count();
-        println!("INFO\t{name}\trequests={}\tblocked={blocked}\trules={}", requests.len(), state.rule_count());
+        println!("INFO\t{name}\trequests={}\tblocked={blocked}", requests.len());
         bench(name, requests.len() as u64, || {
             for (url, page) in &requests {
                 black_box(state.block_hit(black_box(url), page));
             }
         });
     }
-    for (name, state) in [("blocker_page_patterns_builtin", &builtin), ("blocker_page_patterns_large_list", &large)] {
-        black_box(state.blocked_url_patterns("www.example.com"));
-        bench(name, PAGE_HOSTS.len() as u64, || {
-            for page in PAGE_HOSTS {
+    // A tab that moves to another site gets its list of patterns again. Most sites have no rule
+    // of their own; YouTube has, so its list leaves some patterns out.
+    for (name, state, pages) in [
+        ("blocker_page_patterns_builtin", &builtin, &PAGE_HOSTS[..3]),
+        ("blocker_page_patterns_large_list", &large, &PAGE_HOSTS[..3]),
+        ("blocker_page_patterns_own_rules_builtin", &builtin, &PAGE_HOSTS[3..4]),
+        ("blocker_page_patterns_own_rules_large_list", &large, &PAGE_HOSTS[3..4]),
+    ] {
+        println!("INFO\t{name}\tpatterns={}", state.blocked_url_patterns(pages[0]).len());
+        bench(name, pages.len() as u64, || {
+            for page in pages {
                 black_box(state.blocked_url_patterns(black_box(page)));
             }
         });
@@ -256,7 +277,6 @@ fn blocker_benches() {
     }
 
     // Launch: the built-in lists are parsed on the UI thread, then the first tab's tables are built.
-    let dir = temp_dir("blocker");
     bench("startup_blocker_build", 1, || {
         black_box(BlockerState::load_deferred(&dir, &[], noop_wake));
     });
@@ -269,19 +289,29 @@ fn blocker_benches() {
             black_box(state.request_filters());
         },
     );
+    // The two parts of that: the request filters, and the pattern table with one page's list.
+    bench_fresh("startup_blocker_request_filters", 1, |_| BlockerState::load_deferred(&dir, &[], noop_wake), |state| {
+        black_box(state.request_filters());
+    });
+    bench_fresh("startup_blocker_pattern_table", 1, |_| BlockerState::load_deferred(&dir, &[], noop_wake), |state| {
+        black_box(state.blocked_url_patterns("www.example.com"));
+    });
     bench_fresh(
         "blocker_first_tab_large_list",
         1,
-        |_| BlockerState::new(Blocker::from_lists(Some(&large_list)), &[]),
+        |_| blocker_state(&large_dir),
         |state| {
             state.warm_for_first_tab();
             black_box(state.request_filters());
         },
     );
-    bench("blocker_parse_large_list", 1, || {
-        black_box(Blocker::from_lists(Some(black_box(&large_list))));
+    // The worker's part of a launch with an added list: read and parse every list.
+    let registry = blocker::sources::Registry::load(&large_dir);
+    bench("blocker_build_large_list", 1, || {
+        black_box(blocker::sources::build(&large_dir, &registry));
     });
     let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(large_dir);
 }
 
 // ----- history -----
@@ -439,6 +469,14 @@ fn bookmark_benches() {
     bench("bookmarks_parse_file", 1, || {
         black_box(BookmarkStore::parse(black_box(&text)).expect("parse"));
     });
+    // A panel, the bar, the palette and the start page each load the tree for what they show.
+    let dir = temp_dir("bookmarks");
+    store.save(&dir).expect("save");
+    assert_eq!(BookmarkStore::load(&dir).expect("load").items().len(), store.items().len());
+    bench("bookmarks_load_unchanged_file", 1, || {
+        black_box(BookmarkStore::load(black_box(&dir)).expect("load"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
     for (name, query) in [("bookmarks_search_common_word", "shop"), ("bookmarks_search_no_match", "zzzzqq")] {
         println!("INFO\t{name}\tmatches={}", store.search(query).len());
         bench(name, 1, || {
@@ -563,11 +601,6 @@ fn chrome_benches() {
     });
     bench("session_parse_200_tabs", 1, || {
         black_box(Session::parse(black_box(&text)));
-    });
-    bench("tabs_protected_titles_200", 1, || {
-        for (url, title) in &pages {
-            black_box(crate::spoiler::protected_title(true, black_box(title), Some(url.as_str())));
-        }
     });
 
     let settings_text = settings::render_updated("", &Settings::default());
