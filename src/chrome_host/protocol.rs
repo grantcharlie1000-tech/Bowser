@@ -2050,49 +2050,41 @@ pub fn tabopts_json(options: &StripOptions) -> String {
 /// At most `MAX_TABS` items are sent, in their order: the first ones, with the active tab kept in
 /// place of the last one when it lies beyond them.
 pub fn tabs_json(active: u32, items: &[TabItem]) -> String {
+    use std::fmt::Write;
     let mut out = format!("{{\"v\":1,\"t\":\"tabs\",\"active\":{active},\"items\":[");
     for (index, item) in capped_items(active, items).into_iter().enumerate() {
         if index > 0 {
             out.push(',');
         }
-        out.push_str(&format!(
-            "{{\"id\":{},\"title\":{},\"loading\":{},\"pinned\":{},\"muted\":{},\"private\":{},\"marker\":{},\"g\":{},\"gl\":{}",
-            item.id,
-            json_string(truncate_chars(&item.title, MAX_TAB_TITLE_CHARS)),
-            item.loading,
-            item.pinned,
-            item.muted,
-            item.private,
-            item.marker,
-            item.group,
-            item.leader,
-        ));
+        let _ = write!(out, "{{\"id\":{},\"title\":", item.id);
+        push_json_string(&mut out, truncate_chars(&item.title, MAX_TAB_TITLE_CHARS));
+        let _ = write!(
+            out,
+            ",\"loading\":{},\"pinned\":{},\"muted\":{},\"private\":{},\"marker\":{},\"g\":{},\"gl\":{}",
+            item.loading, item.pinned, item.muted, item.private, item.marker, item.group, item.leader,
+        );
         if item.leader {
-            out.push_str(&format!(
-                ",\"gname\":{},\"gcol\":{},\"gcollapsed\":{},\"gsize\":{}",
-                json_string(truncate_chars(&item.group_name, MAX_GROUP_NAME_CHARS)),
-                item.group_colour,
-                item.collapsed,
-                item.group_size,
-            ));
+            out.push_str(",\"gname\":");
+            push_json_string(&mut out, truncate_chars(&item.group_name, MAX_GROUP_NAME_CHARS));
+            let _ = write!(out, ",\"gcol\":{},\"gcollapsed\":{},\"gsize\":{}", item.group_colour, item.collapsed, item.group_size);
         }
-        out.push_str(&format!(",\"fav\":{}", item.has_favicon));
+        let _ = write!(out, ",\"fav\":{}", item.has_favicon);
         // --- tab options --- only what is set.
         let marks = &item.marks;
         if marks.unread {
             out.push_str(",\"unread\":true");
         }
         if marks.notify > 0 {
-            out.push_str(&format!(",\"notify\":{}", marks.notify.min(MAX_NOTIFY)));
+            let _ = write!(out, ",\"notify\":{}", marks.notify.min(MAX_NOTIFY));
         }
         if marks.asleep {
             out.push_str(",\"asleep\":true");
         }
         if let Some(progress) = marks.progress {
-            out.push_str(&format!(",\"pct\":{}", progress.min(100)));
+            let _ = write!(out, ",\"pct\":{}", progress.min(100));
         }
         if let Some(reload) = marks.reload {
-            out.push_str(&format!(",\"rl\":{}", reload.min(86_400)));
+            let _ = write!(out, ",\"rl\":{}", reload.min(86_400));
         }
         if marks.idle {
             out.push_str(",\"idle\":true");
@@ -2651,23 +2643,39 @@ fn format_scale(scale: f32) -> String {
 /// two line separators as `\u` escapes, so the output is safe inside a script context too.
 pub(crate) fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '<' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    push_json_string(&mut out, text);
     out
+}
+
+/// Appends [`json_string`] of `text` to `out`. Text between two escapes is copied in one piece.
+pub(crate) fn push_json_string(out: &mut String, text: &str) {
+    use std::fmt::Write;
+    out.push('"');
+    let mut copied = 0;
+    for (at, c) in text.char_indices() {
+        let escape = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            '\u{8}' => "\\b",
+            '\u{c}' => "\\f",
+            // Written as a `\u` escape below.
+            '<' | '\u{2028}' | '\u{2029}' => "",
+            c if (c as u32) < 0x20 => "",
+            _ => continue,
+        };
+        out.push_str(&text[copied..at]);
+        if escape.is_empty() {
+            let _ = write!(out, "\\u{:04x}", c as u32);
+        } else {
+            out.push_str(escape);
+        }
+        copied = at + c.len_utf8();
+    }
+    out.push_str(&text[copied..]);
+    out.push('"');
 }
 
 #[cfg(test)]
@@ -3811,6 +3819,132 @@ mod tests {
 
             let raw = format!(r#"{{"v":1,"t":"submit","text":{encoded}}}"#);
             assert_eq!(ok(&raw), Command::Submit(text.to_string()));
+        }
+    }
+
+    /// The encoder before it wrote into one buffer.
+    fn tabs_json_by_format(active: u32, items: &[TabItem]) -> String {
+        let mut out = format!("{{\"v\":1,\"t\":\"tabs\",\"active\":{active},\"items\":[");
+        for (index, item) in capped_items(active, items).into_iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"id\":{},\"title\":{},\"loading\":{},\"pinned\":{},\"muted\":{},\"private\":{},\"marker\":{},\"g\":{},\"gl\":{}",
+                item.id,
+                json_string(truncate_chars(&item.title, MAX_TAB_TITLE_CHARS)),
+                item.loading,
+                item.pinned,
+                item.muted,
+                item.private,
+                item.marker,
+                item.group,
+                item.leader,
+            ));
+            if item.leader {
+                out.push_str(&format!(
+                    ",\"gname\":{},\"gcol\":{},\"gcollapsed\":{},\"gsize\":{}",
+                    json_string(truncate_chars(&item.group_name, MAX_GROUP_NAME_CHARS)),
+                    item.group_colour,
+                    item.collapsed,
+                    item.group_size,
+                ));
+            }
+            out.push_str(&format!(",\"fav\":{}", item.has_favicon));
+            // --- tab options --- only what is set.
+            let marks = &item.marks;
+            if marks.unread {
+                out.push_str(",\"unread\":true");
+            }
+            if marks.notify > 0 {
+                out.push_str(&format!(",\"notify\":{}", marks.notify.min(MAX_NOTIFY)));
+            }
+            if marks.asleep {
+                out.push_str(",\"asleep\":true");
+            }
+            if let Some(progress) = marks.progress {
+                out.push_str(&format!(",\"pct\":{}", progress.min(100)));
+            }
+            if let Some(reload) = marks.reload {
+                out.push_str(&format!(",\"rl\":{}", reload.min(86_400)));
+            }
+            if marks.idle {
+                out.push_str(",\"idle\":true");
+            }
+            // --- end tab options ---
+            out.push('}');
+        }
+        out.push_str("]}");
+        out
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn tabs_json_writes_what_the_formatting_encoder_wrote(
+            rows in proptest::collection::vec(
+                (
+                    (proptest::num::u32::ANY, "[a-c\"<\\\\\u{e9}\n]{0,6}", proptest::num::i32::ANY, proptest::num::u32::ANY, "[a-c\"<]{0,4}"),
+                    (proptest::num::i32::ANY, proptest::num::u32::ANY, proptest::num::u32::ANY),
+                    (proptest::option::of(proptest::num::u8::ANY), proptest::option::of(proptest::num::u32::ANY)),
+                    proptest::collection::vec(proptest::bool::ANY, 9),
+                ),
+                0..6,
+            ),
+            active in proptest::num::u32::ANY,
+        ) {
+            let items: Vec<TabItem> = rows
+                .into_iter()
+                .map(|((id, title, marker, group, group_name), (group_colour, group_size, notify), (progress, reload), flags)| TabItem {
+                    id,
+                    title,
+                    loading: flags[0],
+                    pinned: flags[1],
+                    muted: flags[2],
+                    private: flags[3],
+                    marker,
+                    group,
+                    leader: flags[4],
+                    group_name,
+                    group_colour,
+                    collapsed: flags[5],
+                    group_size,
+                    has_favicon: flags[6],
+                    marks: TabMarks { unread: flags[7], notify, asleep: flags[8], progress, reload, idle: flags[0] },
+                })
+                .collect();
+            proptest::prop_assert_eq!(tabs_json(active, &items), tabs_json_by_format(active, &items));
+        }
+    }
+
+    /// The encoder before it copied the text between escapes in one piece.
+    fn json_string_by_character(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push('"');
+        for c in text.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '<' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn json_string_writes_what_the_character_loop_wrote(text in "[a-c\"\\\\<>/\u{0}-\u{1f}\u{7f}\u{e9}\u{2027}-\u{202a}\u{1f600}]{0,24}") {
+            proptest::prop_assert_eq!(json_string(&text), json_string_by_character(&text));
+            let mut appended = String::from("x");
+            push_json_string(&mut appended, &text);
+            proptest::prop_assert_eq!(appended, format!("x{}", json_string_by_character(&text)));
         }
     }
 
