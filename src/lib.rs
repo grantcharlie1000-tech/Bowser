@@ -98,4 +98,8 @@ mod invariants;
 #[cfg(test)]
 mod regressions;
 
+// CPU benchmarks of the paths a user waits on; ignored tests, run in a release build.
+#[cfg(test)]
+mod perf_bench;
+
 mod web_app_lifecycle;
