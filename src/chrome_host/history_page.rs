@@ -70,7 +70,7 @@ impl Ack {
     }
 }
 
-/// Everything one snapshot reports. `entries` are what `productivity::search_entries` returned for
+/// Everything one snapshot reports. `entries` are what `productivity::search_history_strict` returned for
 /// `query` (newest first); they are ignored unless `state` is [`State::On`].
 #[derive(Clone, Copy, Debug)]
 pub struct Snapshot<'a> {
