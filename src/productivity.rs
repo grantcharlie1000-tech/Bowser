@@ -7,6 +7,7 @@
 //! import bookmarks/history through [`add_bookmark`] and [`add_history_entry`] so both features
 //! share the same bounded on-disk format. No account or network state is involved.
 
+pub(crate) use crate::line_fields::{escape, unescape};
 use std::{
     fs,
     io::Write,
@@ -954,6 +955,11 @@ pub fn read_history(path: &Path) -> Vec<(u64, String, String)> {
 /// first). Tolerates CRLF line ends, a UTF-8 byte order mark and invalid UTF-8.
 pub(crate) fn read_history_strict(path: &Path) -> std::io::Result<Vec<(u64, String, String)>> {
     let _io = lock_history(&HISTORY_IO);
+    read_history_locked(path)
+}
+
+/// [`read_history_strict`]. Hold [`HISTORY_IO`].
+fn read_history_locked(path: &Path) -> std::io::Result<Vec<HistoryEntry>> {
     let (mut entries, _) = load_history(path)?;
     let queued = lock_history(&PENDING_HISTORY).iter().find(|(queued, _)| queued == path).map(|(_, visits)| visits.clone());
     if let Some(visits) = queued {
@@ -1063,24 +1069,58 @@ pub fn clear_history(path: &Path) -> std::io::Result<()> {
     note_history_removal();
     Ok(())
 }
+/// The visits that match `query`, newest first, at most `limit`. `query` is matched without regard
+/// to case against the address and the title. An unreadable file gives no visits.
 pub fn search_history(path: &Path, query: &str, limit: usize) -> Vec<HistoryEntry> {
-    search_entries(read_history(path), query, limit)
+    search_history_strict(path, query, limit).unwrap_or_default()
 }
 
-/// [`search_history`] over entries already read (the history page reads strictly, so it can tell
-/// an unreadable file from an empty one): newest first, `query` matched case-insensitively
-/// against the address and the title, at most `limit`.
-pub fn search_entries(mut entries: Vec<HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
-    let q = query.trim().to_lowercase();
-    entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+/// [`search_history`], telling an unreadable file apart from one with no match. The search runs
+/// on the parse this process already holds, so only the matches are copied: the History panel and
+/// page search again on every keystroke.
+pub(crate) fn search_history_strict(path: &Path, query: &str, limit: usize) -> std::io::Result<Vec<HistoryEntry>> {
+    let _io = lock_history(&HISTORY_IO);
+    if let Some(stamp) = history_stamp(path) {
+        let cache = lock_history(&HISTORY_CACHE);
+        if let Some(cached) = cache.iter().find(|cached| cached.path == path && cached.stamp == stamp) {
+            let queued = lock_history(&PENDING_HISTORY).iter().any(|(queued, _)| queued == path);
+            if !queued {
+                return Ok(search_entries_ref(&cached.entries, query, limit));
+            }
+        }
+    }
+    // Not parsed yet, or visits wait to be written: search the merged list.
+    read_history_locked(path).map(|entries| search_entries_ref(&entries, query, limit))
+}
+
+/// Search visits already read, newest first.
+pub fn search_entries(entries: Vec<HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
+    search_entries_ref(&entries, query, limit)
+}
+
+/// [`search_history`] over `entries`.
+fn search_entries_ref(entries: &[HistoryEntry], query: &str, limit: usize) -> Vec<HistoryEntry> {
+    let query = query.trim().to_lowercase();
+    if entries.is_sorted_by_key(|entry| entry.0) {
+        // The file is oldest first. Walked from the end, with visits of one second kept in file
+        // order, it is in the order a stable sort by newest first gives.
+        matching_entries(entries.chunk_by(|a, b| a.0 == b.0).rev().flatten(), &query, limit)
+    } else {
+        let mut newest_first: Vec<&HistoryEntry> = entries.iter().collect();
+        newest_first.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+        matching_entries(newest_first.into_iter(), &query, limit)
+    }
+}
+
+/// The first `limit` of `entries` whose address or title holds `query` (already lowercase).
+fn matching_entries<'a>(entries: impl Iterator<Item = &'a HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
     entries
-        .into_iter()
-        .filter(|(_, u, t)| {
-            q.is_empty() || u.to_lowercase().contains(&q) || t.to_lowercase().contains(&q)
-        })
+        .filter(|(_, url, title)| query.is_empty() || crate::omnibox::lowercase_contains(url, query) || crate::omnibox::lowercase_contains(title, query))
         .take(limit)
+        .cloned()
         .collect()
 }
+
 pub fn group_history_by_day(entries: &[HistoryEntry], now: u64) -> Vec<HistoryDay> {
     use std::collections::BTreeMap;
     let today = (now / 86400) as i64;
@@ -1250,39 +1290,56 @@ fn valid_http_url(url: &str) -> Option<String> {
     Some(parsed.to_string())
 }
 
-pub(crate) fn escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-pub(crate) fn unescape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search before it ran in place: copy every entry, sort, lowercase each one.
+    fn search_entries_by_copy(mut entries: Vec<HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
+        let q = query.trim().to_lowercase();
+        entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+        entries
+            .into_iter()
+            .filter(|(_, u, t)| q.is_empty() || u.to_lowercase().contains(&q) || t.to_lowercase().contains(&q))
+            .take(limit)
+            .collect()
+    }
+
+    proptest::proptest! {
+        /// Few distinct times, so visits share a second. The Kelvin sign lowercases to an ASCII
+        /// `k`, and the dotted capital I to two characters.
+        #[test]
+        fn the_history_search_in_place_finds_what_the_copying_search_found(
+            mut entries in proptest::collection::vec((0u64..6, "[a-cA-C/.]{0,8}", "[a-cA-C \u{212A}\u{130}\u{e9}\u{c9}k]{0,8}"), 0..24),
+            sorted in proptest::bool::ANY,
+            query in "[a-cA-C/. \u{212A}\u{130}\u{e9}\u{c9}kK]{0,3}",
+            limit in 0usize..30,
+        ) {
+            if sorted {
+                entries.sort_by_key(|entry| entry.0);
+            }
+            proptest::prop_assert_eq!(
+                search_entries_ref(&entries, &query, limit),
+                search_entries_by_copy(entries.clone(), &query, limit)
+            );
+        }
+    }
+
+    #[test]
+    fn a_search_sees_visits_that_are_still_queued() {
+        let root = list_test_dir("search-queued");
+        let path = root.join("history.txt");
+        add_history_entry_at(&path, 10, "https://one.test/", "One").unwrap();
+        flush_pending_history();
+        assert_eq!(search_history(&path, "", 10).len(), 1, "parsed and held in memory");
+        add_history_entry_at(&path, 20, "https://two.test/", "Two").unwrap();
+        let found: Vec<String> = search_history(&path, "t", 10).into_iter().map(|entry| entry.2).collect();
+        assert_eq!(found, ["Two", "One"]);
+        flush_pending_history();
+        assert_eq!(search_history_strict(&path, "two", 10).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(root);
+    }
 
     fn list_test_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bowser-{name}-{}", std::process::id()));

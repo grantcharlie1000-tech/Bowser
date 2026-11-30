@@ -3,6 +3,7 @@
 //! `bookmarks-v2.txt` keeps its format (an older Bowser still reads it); this file, keyed by bookmark
 //! id, adds the two fields the address bar's "bookmark nicknames" and the bookmark dialog use.
 
+use crate::line_fields::{escape, unescape};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use crate::bookmarks::BookmarkStore;
@@ -48,32 +49,7 @@ pub fn clean_description(text: &str) -> String {
     text.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_DESCRIPTION_CHARS).collect::<String>().trim().to_owned()
 }
 
-fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
-}
 
-fn unescape(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 impl Extras {
     pub fn get(&self, id: u64) -> Option<&Extra> {

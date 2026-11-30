@@ -36,6 +36,7 @@
 //! the newest [`MAX_ENTRIES`] are kept. Written on every state change (start, pause, finish, remove),
 //! never on progress, atomically. Entries active when the file is read become failed `Interrupted`.
 
+use crate::line_fields::{escape, unescape};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -1501,32 +1502,7 @@ fn day_label(day: i64, today: i64) -> String {
 // downloads.txt
 // ---------------------------------------------------------------------------------------------
 
-fn escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
-}
 
-fn unescape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 /// `#next`, then `id started ended state got total name url path err` per entry.
 fn render(entries: &[DownloadEntry], next_id: u32) -> String {

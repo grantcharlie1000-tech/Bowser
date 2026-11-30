@@ -42,6 +42,7 @@ pub mod performance;
 pub mod permissions;
 pub mod privacy_stats;
 pub mod private;
+mod line_fields;
 pub mod productivity;
 pub mod profile;
 pub mod reader;
@@ -91,5 +92,15 @@ mod extension_update_model;
 
 #[cfg(test)]
 mod extension_window_probe;
+
+#[cfg(test)]
+mod invariants;
+
+#[cfg(test)]
+mod regressions;
+
+// CPU benchmarks of the paths a user waits on; ignored tests, run in a release build.
+#[cfg(test)]
+mod perf_bench;
 
 mod web_app_lifecycle;

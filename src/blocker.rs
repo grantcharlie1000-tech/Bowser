@@ -66,6 +66,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub const BUILTIN_LIST: &str = include_str!("blocklist.txt");
@@ -531,7 +532,8 @@ fn split_url(url: &str) -> Option<(Cow<'_, str>, &str)> {
 
 /// An IPv4 address: it has no parent domains and no registrable site of its own.
 fn is_ip_address(host: &str) -> bool {
-    host.parse::<std::net::Ipv4Addr>().is_ok()
+    // An address ends in a digit. Nearly every host is a name that does not, so it is not parsed.
+    host.ends_with(|last: char| last.is_ascii_digit()) && host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 /// Yields `host` and then each parent domain that still contains a dot: `a.b.c` -> `a.b.c`, `b.c`.
@@ -732,8 +734,10 @@ pub fn exact_url_patterns<'a>(
 /// tagged with the registrable domain of its rule host. A page's list is this one minus the
 /// patterns of its own site, so a site change filters instead of formatting every pattern again.
 struct DevtoolsPatterns {
-    /// (index into `sites`, pattern)
-    patterns: Vec<(u32, Box<str>)>,
+    /// Every pattern, in the order a page's list is sent in. Shared with each page that drops none.
+    patterns: Arc<[String]>,
+    /// For each pattern, the index of its rule host's site in `sites`.
+    pattern_sites: Vec<u32>,
     sites: HashMap<Box<str>, u32>,
 }
 
@@ -741,7 +745,8 @@ impl DevtoolsPatterns {
     fn new(matcher: &Blocker) -> Self {
         let mut sites: HashMap<Box<str>, u32> = HashMap::new();
         let mut site_of = |host: &str| -> u32 {
-            let site = registrable_domain(host);
+            // Each rule host is asked once, so the small per-thread cache is left to the requests.
+            let site = registrable_domain_uncached(host);
             if let Some(&id) = sites.get(site) {
                 return id;
             }
@@ -749,50 +754,62 @@ impl DevtoolsPatterns {
             sites.insert(site.into(), id);
             id
         };
-        let mut patterns: Vec<(u32, Box<str>)> = Vec::new();
-        let groups: [Vec<(&str, String)>; 3] = [
-            matcher
-                .hosts()
-                .flat_map(|host| host_url_patterns(host).map(|pattern| (host, pattern)))
-                .collect(),
-            matcher
-                .exact_urls()
-                .flat_map(|(host, path)| {
-                    exact_rule_url_patterns(host, path).map(|pattern| (host, pattern))
+        // (site of the rule host, pattern). The site is found once for each rule, not for each pattern.
+        let hosts: Vec<(u32, String)> = matcher
+            .hosts()
+            .flat_map(|host| {
+                let site = site_of(host);
+                host_url_patterns(host).map(|pattern| (site, pattern))
+            })
+            .collect();
+        let exact: Vec<(u32, String)> = matcher
+            .exact_urls()
+            .flat_map(|(host, path)| {
+                let site = site_of(host);
+                exact_rule_url_patterns(host, path).map(|pattern| (site, pattern))
+            })
+            .collect();
+        let prefix: Vec<(u32, String)> = matcher
+            .path_rules()
+            .filter_map(|(host, rule)| {
+                path_rule_url_patterns(host, rule).map(|pair| {
+                    let site = site_of(host);
+                    pair.map(|pattern| (site, pattern))
                 })
-                .collect(),
-            matcher
-                .path_rules()
-                .filter_map(|(host, rule)| {
-                    path_rule_url_patterns(host, rule).map(|pair| pair.map(|pattern| (host, pattern)))
-                })
-                .flatten()
-                .collect(),
-        ];
-        for mut group in groups {
+            })
+            .flatten()
+            .collect();
+        let mut patterns: Vec<String> = Vec::new();
+        let mut pattern_sites: Vec<u32> = Vec::new();
+        for mut group in [hosts, exact, prefix] {
             group.sort_unstable_by(|a, b| a.1.cmp(&b.1));
             group.dedup_by(|a, b| a.1 == b.1);
-            patterns.extend(
-                group
-                    .into_iter()
-                    .map(|(host, pattern)| (site_of(host), pattern.into_boxed_str())),
-            );
+            for (site, mut pattern) in group {
+                pattern.shrink_to_fit();
+                pattern_sites.push(site);
+                patterns.push(pattern);
+            }
         }
-        Self { patterns, sites }
+        Self { patterns: patterns.into(), pattern_sites, sites }
     }
 
     /// The patterns for a document on `page_host` (lowercase, as a URL host is): every pattern
     /// whose rule host is not on the page's registrable domain, nor a public suffix above the page
     /// (see [`rule_host_covers_page`]). A public-suffix rule host is its own site key here.
-    fn for_page(&self, page_host: &str) -> Vec<String> {
+    fn for_page(&self, page_host: &str) -> Arc<[String]> {
         let own: Vec<u32> = std::iter::once(registrable_domain(page_host))
             .chain(host_suffixes(page_host).filter(|suffix| is_public_suffix(suffix)))
             .filter_map(|site| self.sites.get(site).copied())
             .collect();
+        if own.is_empty() {
+            // No rule is for this page's own site (nearly every page): the whole list, not a copy.
+            return Arc::clone(&self.patterns);
+        }
         self.patterns
             .iter()
-            .filter(|(site, _)| !own.contains(site))
-            .map(|(_, pattern)| pattern.to_string())
+            .zip(&self.pattern_sites)
+            .filter(|(_, site)| !own.contains(site))
+            .map(|(pattern, _)| pattern.clone())
             .collect()
     }
 }
@@ -801,6 +818,80 @@ struct SubstringRule {
     pattern: Box<str>,
     third_party_only: bool,
     domains: Vec<Box<str>>,
+}
+
+/// Bytes of rule text a substring rule is looked up by.
+const ANCHOR_BYTES: usize = 4;
+
+/// Finds the substring rules that can match an address in one pass over it, in place of one pass
+/// per rule. A rule's anchor is the last four bytes of its longest run of plain text (no `*`, `^`
+/// or `|`). A rule only matches text that holds its anchor, so only those rules are run.
+#[derive(Default)]
+struct SubstringIndex {
+    /// One bit per anchor, at [`anchor_bit`]. Most windows of an address stop here.
+    seen: Vec<u64>,
+    /// (anchor, index of the rule in `Blocker::substrings`).
+    anchors: Vec<(u32, u16)>,
+    /// Rules with no plain run of four bytes: always run.
+    unanchored: Vec<u16>,
+}
+
+/// Four bytes as one number with ASCII letters in one case. A few other bytes fold together too;
+/// that only costs a rule check that then fails.
+fn folded(window: &[u8]) -> u32 {
+    u32::from_le_bytes([window[0], window[1], window[2], window[3]]) | 0x2020_2020
+}
+
+/// The word and the bit of `anchor` in [`SubstringIndex::seen`].
+fn anchor_bit(anchor: u32) -> (usize, u64) {
+    let hash = anchor.wrapping_mul(0x9E37_79B1) >> 16;
+    ((hash >> 6) as usize, 1 << (hash & 63))
+}
+
+impl SubstringIndex {
+    /// 65,536 bits: with the most rules kept, about one window in 250 passes by chance.
+    const WORDS: usize = 1 << 10;
+
+    fn add(&mut self, pattern: &str, rule: usize) {
+        let longest = pattern
+            .as_bytes()
+            .split(|byte| matches!(byte, b'*' | b'^' | b'|'))
+            .max_by_key(|run| run.len())
+            .unwrap_or_default();
+        let Some(start) = longest.len().checked_sub(ANCHOR_BYTES) else {
+            self.unanchored.push(rule as u16);
+            return;
+        };
+        let anchor = folded(&longest[start..]);
+        if self.seen.is_empty() {
+            self.seen = vec![0; Self::WORDS];
+        }
+        let (word, bit) = anchor_bit(anchor);
+        self.seen[word] |= bit;
+        self.anchors.push((anchor, rule as u16));
+    }
+
+    /// Whether `check` accepts a rule that can match `text`. Rules whose anchor is not in `text`
+    /// are never passed to it.
+    fn any(&self, text: &[u8], mut check: impl FnMut(usize) -> bool) -> bool {
+        let mut checked = [0u64; MAX_SUBSTRING_RULES.div_ceil(64)];
+        self.unanchored.iter().any(|&rule| check(rule as usize))
+            || (!self.anchors.is_empty()
+                && text.windows(ANCHOR_BYTES).any(|window| {
+                    let anchor = folded(window);
+                    let (word, bit) = anchor_bit(anchor);
+                    self.seen[word] & bit != 0
+                        && self.anchors.iter().any(|&(known, rule)| {
+                            if known != anchor { return false; }
+                            let rule = usize::from(rule);
+                            let bit = 1u64 << (rule % 64);
+                            let word = &mut checked[rule / 64];
+                            if *word & bit != 0 { return false; }
+                            *word |= bit;
+                            check(rule)
+                        })
+                }))
+    }
 }
 
 struct CosmeticRule {
@@ -824,6 +915,7 @@ pub struct Blocker {
     exact: HashMap<Box<str>, Vec<Box<str>>>,
     path_count: usize,
     substrings: Vec<SubstringRule>,
+    substring_index: SubstringIndex,
     cosmetics: Vec<CosmeticRule>,
 }
 
@@ -877,6 +969,7 @@ impl Blocker {
                 if self.substrings.len() >= MAX_SUBSTRING_RULES {
                     return false;
                 }
+                self.substring_index.add(&pattern, self.substrings.len());
                 self.substrings.push(SubstringRule {
                     pattern: pattern.into(),
                     third_party_only,
@@ -994,35 +1087,30 @@ impl Blocker {
         first_party: bool,
         page_host: &str,
     ) -> bool {
-        if !first_party {
-            let path = capped(path, MAX_MATCH_TEXT_BYTES);
-            for suffix in host_suffixes(host) {
-                if self.hosts.contains(suffix) {
-                    return true;
-                }
-                if let Some(exact) = self.exact.get(suffix)
-                    && exact.iter().any(|exact| path.eq_ignore_ascii_case(exact))
-                {
-                    return true;
-                }
-                if let Some(patterns) = self.paths.get(suffix)
-                    && patterns
-                        .iter()
-                        .any(|pattern| glob_prefix(pattern.as_bytes(), path.as_bytes()))
-                {
-                    return true;
-                }
-            }
-        }
-        let url = capped(url, MAX_MATCH_TEXT_BYTES);
-        self.substrings.iter().any(|rule| {
-            if rule.third_party_only && first_party {
-                return false;
-            }
-            if !domain_list_matches(page_host, &rule.domains) {
-                return false;
-            }
-            contains_glob(rule.pattern.as_bytes(), url.as_bytes())
+        (!first_party && (self.host_listed(host) || self.path_listed(host, path)))
+            || self.substring_listed(url, first_party, page_host)
+    }
+
+    /// True when a `||host/path` rule of `host` or of one of its parent domains matches `path`.
+    fn path_listed(&self, host: &str, path: &str) -> bool {
+        let path = capped(path, MAX_MATCH_TEXT_BYTES);
+        host_suffixes(host).any(|suffix| {
+            self.exact.get(suffix).is_some_and(|exact| exact.iter().any(|exact| path.eq_ignore_ascii_case(exact)))
+                || self
+                    .paths
+                    .get(suffix)
+                    .is_some_and(|patterns| patterns.iter().any(|pattern| glob_prefix(pattern.as_bytes(), path.as_bytes())))
+        })
+    }
+
+    /// True when a substring rule that applies to the request matches `url`.
+    fn substring_listed(&self, url: &str, first_party: bool, page_host: &str) -> bool {
+        let url = capped(url, MAX_MATCH_TEXT_BYTES).as_bytes();
+        self.substring_index.any(url, |rule| {
+            let rule = &self.substrings[rule];
+            !(rule.third_party_only && first_party)
+                && domain_list_matches(page_host, &rule.domains)
+                && contains_glob(rule.pattern.as_bytes(), url)
         })
     }
 
@@ -1505,7 +1593,10 @@ impl BlockerState {
         if !first_party && matcher.host_listed(&host) {
             return BlockHit::Host;
         }
-        if matcher.matches_parts(&host, path, request_url, first_party, top_host) {
+        // No host rule matched, so only the path and substring rules are left to ask.
+        if (!first_party && matcher.path_listed(&host, path))
+            || matcher.substring_listed(request_url, first_party, top_host)
+        {
             BlockHit::Rule
         } else {
             BlockHit::None
@@ -1569,20 +1660,24 @@ impl BlockerState {
     /// DevTools `Network.setBlockedURLs` patterns for a normal tab's document on `page_host`
     /// (empty when the blocker does not apply there).
     pub fn blocked_url_patterns(&self, page_host: &str) -> Vec<String> {
-        self.devtools_patterns(page_host, self.level_for(page_host, false))
+        self.patterns_for_tab(page_host, false).to_vec()
     }
 
     /// As [`Self::blocked_url_patterns`], but for a private tab.
     pub fn blocked_url_patterns_private(&self, page_host: &str) -> Vec<String> {
-        self.devtools_patterns(page_host, self.level_for(page_host, true))
+        self.patterns_for_tab(page_host, true).to_vec()
+    }
+
+    pub(crate) fn patterns_for_tab(&self, page_host: &str, private: bool) -> Arc<[String]> {
+        self.devtools_patterns(page_host, self.level_for(page_host, private))
     }
 
     /// Host patterns, then the exact-URL patterns, then the prefix-rule patterns, each sorted,
     /// minus those for `page_host`'s own site. Each level's full list is built once (see
     /// [`DevtoolsPatterns`]); each call only filters it.
-    fn devtools_patterns(&self, page_host: &str, level: Level) -> Vec<String> {
+    fn devtools_patterns(&self, page_host: &str, level: Level) -> Arc<[String]> {
         match level {
-            Level::None => Vec::new(),
+            Level::None => Arc::from([]),
             Level::Trackers => self
                 .devtools_trackers
                 .get_or_init(|| DevtoolsPatterns::new(&self.trackers))
@@ -1842,6 +1937,19 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_anchor_checks_each_candidate_once() {
+        let mut index = SubstringIndex::default();
+        index.add("prefix-aaaa", 0);
+        index.add("second-aaaa", 1);
+        let mut calls = [0; 2];
+        assert!(!index.any(&[b'a'; MAX_MATCH_TEXT_BYTES], |rule| {
+            calls[rule] += 1;
+            false
+        }));
+        assert_eq!(calls, [1, 1]);
+    }
 
     fn state(list: &str, allow: &[&str]) -> BlockerState {
         let mut matcher = Blocker::default();
@@ -2664,7 +2772,7 @@ mod tests {
         for page in ["", YOUTUBE, "news.example"] {
             let patterns = s.blocked_url_patterns(page);
             assert!(!patterns.is_empty());
-            for pattern in patterns.iter().chain(&s.blocked_url_patterns_private(page)) {
+            for pattern in patterns.iter().chain(s.blocked_url_patterns_private(page).iter()) {
                 assert!(
                     !media_hosts.contains(&pattern.as_str()),
                     "{pattern} on {page:?}"
@@ -3053,6 +3161,123 @@ mod tests {
         assert!(s.should_block(&url, "news.example"));
         let far = format!("https://site.test/{}/banner-ad/x.gif", "p".repeat(3000));
         assert!(!s.should_block(&far, "news.example"));
+    }
+
+    /// The decision the substring index replaced: every rule is run against the address.
+    fn substrings_match_by_scan(blocker: &Blocker, url: &str, first_party: bool, page_host: &str) -> bool {
+        let url = capped(url, MAX_MATCH_TEXT_BYTES);
+        blocker.substrings.iter().any(|rule| {
+            !(rule.third_party_only && first_party)
+                && domain_list_matches(page_host, &rule.domains)
+                && contains_glob(rule.pattern.as_bytes(), url.as_bytes())
+        })
+    }
+
+    /// The request decision before the matcher was split into one question for each kind of rule:
+    /// the host, exact and prefix rules were asked together, one parent domain after the other.
+    fn block_hit_by_one_walk(state: &BlockerState, request_url: &str, top_host: &str) -> BlockHit {
+        let matcher = match state.level_for(top_host, false) {
+            Level::None => return BlockHit::None,
+            Level::Trackers => &state.trackers,
+            Level::Ads => &state.matcher,
+        };
+        let Some((host, path)) = split_url(request_url) else {
+            return BlockHit::None;
+        };
+        let first_party = !top_host.is_empty() && same_site(&host, top_host);
+        if !first_party && matcher.host_listed(&host) {
+            return BlockHit::Host;
+        }
+        if !first_party {
+            let path = capped(path, MAX_MATCH_TEXT_BYTES);
+            for suffix in host_suffixes(&host) {
+                if matcher.hosts.contains(suffix)
+                    || matcher.exact.get(suffix).is_some_and(|exact| exact.iter().any(|exact| path.eq_ignore_ascii_case(exact)))
+                    || matcher.paths.get(suffix).is_some_and(|rules| rules.iter().any(|rule| glob_prefix(rule.as_bytes(), path.as_bytes())))
+                {
+                    return BlockHit::Rule;
+                }
+            }
+        }
+        if substrings_match_by_scan(matcher, request_url, first_party, top_host) { BlockHit::Rule } else { BlockHit::None }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_request_gets_the_decision_the_single_walk_gave(
+            rules in proptest::sample::subsequence(
+                vec!["||ads.test^", "||cdn.site.test/ads/", "||site.test/x.js|", "||media.test/p*q^", "||deep.cdn.site.test/a?b", "/banner-ad/", "-sponsor^unit-$third-party"],
+                0..=7,
+            ),
+            host in proptest::sample::select(vec!["ads.test", "x.ads.test", "site.test", "cdn.site.test", "deep.cdn.site.test", "media.test", "MEDIA.test", "other.test", "10.0.0.7"]),
+            path in proptest::sample::select(vec!["/", "/ads/1.js", "/ADS/1.js", "/x.js", "/x.js?y=1", "/pzzq/", "/p/q", "/a?b=1", "/img/banner-ad/1.png", "/a-sponsor/unit-1"]),
+            page in proptest::sample::select(vec!["news.example", "site.test", "www.media.test", ""]),
+        ) {
+            let s = state(&rules.join("\n"), &[]);
+            let url = format!("https://{host}{path}");
+            proptest::prop_assert_eq!(s.block_hit(&url, page), block_hit_by_one_walk(&s, &url, page), "{} on {:?}", url, page);
+        }
+    }
+
+    /// Text that `pattern` matches: `*` becomes `filler`, `^` a separator, the end anchor nothing.
+    fn text_matching(pattern: &str, filler: &str) -> String {
+        pattern.trim_end_matches('|').replace('*', filler).replace('^', "/")
+    }
+
+    proptest::proptest! {
+        /// Rules shorter than a list may hold are used on purpose: they have no anchor. `@`, the
+        /// backtick, `_` and DEL differ only in the bit the index folds away.
+        #[test]
+        fn the_substring_index_decides_as_a_scan_of_every_rule(
+            rules in proptest::collection::vec(("[a-c/._@`\x7f*^-]{1,9}[|]?", proptest::bool::ANY, proptest::bool::ANY), 0..12),
+            pick in 0usize..12,
+            filler in "[a-cA-C/._@`\x7f-]{0,6}",
+            around in ("[a-cA-C/._@`\x7f?=-]{0,30}", "[a-cA-C/._@`\x7f?=-]{0,30}"),
+            upper in proptest::bool::ANY,
+            first_party in proptest::bool::ANY,
+        ) {
+            let mut blocker = Blocker::default();
+            for (pattern, third_party_only, scoped) in &rules {
+                let domains = if *scoped { vec!["news.example".to_owned()] } else { Vec::new() };
+                blocker.add_rule(Rule::Substring { pattern: pattern.clone(), third_party_only: *third_party_only, domains });
+            }
+            let hit = rules.get(pick).map(|(pattern, ..)| text_matching(pattern, &filler)).unwrap_or_default();
+            let hit = if upper { hit.to_ascii_uppercase() } else { hit };
+            for text in [format!("{}{hit}{}", around.0, around.1), format!("{}{hit}", around.0), format!("{}{}", around.0, around.1)] {
+                for page_host in ["news.example", "other.example"] {
+                    proptest::prop_assert_eq!(
+                        blocker.matches_parts("req.example", "/", &text, first_party, page_host),
+                        substrings_match_by_scan(&blocker, &text, first_party, page_host),
+                        "text {:?}", text
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_substring_index_keeps_every_decision_of_the_builtin_list() {
+        let (mut blocker, mut trackers) = (Blocker::default(), Blocker::default());
+        for kind in [ListKind::Trackers, ListKind::Ads] {
+            add_kinded(&mut blocker, &mut trackers, BUILTIN_LIST, KindSelect::Markers(kind));
+        }
+        let more = "/banner-ad/*.gif\n-sponsor^unit-\n&ad_slot=*&size=|\n/adframe*^track$third-party\n";
+        assert_eq!(add_kinded(&mut blocker, &mut trackers, more, KindSelect::All(ListKind::Ads)), 4);
+        assert!(blocker.substring_index.unanchored.is_empty(), "each of these rules has a plain run of four bytes");
+        let mut hits = 0;
+        for rule in &blocker.substrings {
+            for (before, after) in [("https://cdn.site.test/x", "y?z=1"), ("https://CDN.SITE.TEST/", ""), ("", "/tail/that/goes/on.js")] {
+                let text = format!("{before}{}{after}", text_matching(&rule.pattern, "Q1/q2"));
+                for text in [text.to_ascii_uppercase(), text] {
+                    for first_party in [false, true] {
+                        let scan = substrings_match_by_scan(&blocker, &text, first_party, "page.example");
+                        assert_eq!(blocker.matches_parts("req.example", "/", &text, first_party, "page.example"), scan, "{text}");
+                        hits += usize::from(scan);
+                    }
+                }
+            }
+        }
+        assert!(hits > blocker.substrings.len(), "the addresses must exercise the rules");
     }
 
     /// `*` any run; with `one_char`, also `?` one character and `\` escaping the next one: the

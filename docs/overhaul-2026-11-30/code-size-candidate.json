@@ -1,0 +1,17 @@
+{
+  "rust": {
+    "production_sloc": 128810,
+    "production_tokens": 1199002,
+    "test_sloc": 75288,
+    "test_tokens": 886490,
+    "files": 312,
+    "unreachable_files": []
+  },
+  "ui": {
+    "production_sloc": 42188,
+    "production_tokens": 471490,
+    "generated_sloc": 2034,
+    "test_sloc": 20192,
+    "embedded_js_css_sloc": 1496
+  }
+}

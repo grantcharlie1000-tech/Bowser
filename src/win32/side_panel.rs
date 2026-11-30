@@ -406,7 +406,7 @@ fn reserved_viewport(viewport: RECT, inset: i32, width: i32, position: SidePanel
 }
 
 /// Height of the native title row: none when the content draws its own header. Pure.
-fn header_px(native_header: bool, dpi: u32) -> i32 { if native_header { scale(HEADER_DIP, dpi) } else { 0 } }
+pub(crate) fn header_px(native_header: bool, dpi: u32) -> i32 { if native_header { scale(HEADER_DIP, dpi) } else { 0 } }
 
 /// Puts the host above the tab page controllers, which are created later and so start on top.
 fn raise(hwnd: HWND) {

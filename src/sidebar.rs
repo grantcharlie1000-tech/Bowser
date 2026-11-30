@@ -1,4 +1,5 @@
 //! Ordered, profile-local configuration for the future sidebar rail.
+use crate::line_fields::{escape, unescape};
 use std::{fs, io, path::Path};
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_APPS: usize = 128;
@@ -396,34 +397,6 @@ fn safe_favicon_path(s: &str) -> bool {
         && !s.contains(['/', '\\', ':'])
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
-}
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-fn unescape(s: &str) -> String {
-    let mut o = String::new();
-    let mut c = s.chars();
-    while let Some(x) = c.next() {
-        if x != '\\' {
-            o.push(x)
-        } else {
-            match c.next() {
-                Some('t') => o.push('\t'),
-                Some('n') => o.push('\n'),
-                Some('r') => o.push('\r'),
-                Some('\\') => o.push('\\'),
-                Some(x) => {
-                    o.push('\\');
-                    o.push(x)
-                }
-                None => o.push('\\'),
-            }
-        }
-    }
-    o
 }
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(p) = path.parent() {

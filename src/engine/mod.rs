@@ -4,7 +4,7 @@ mod web_app_profile;
 mod extension_page;
 mod extension_links;
 mod document_gate;
-mod webview2;
+pub(crate) mod webview2;
 #[cfg(test)]
 mod capture_zoom_live;
 #[cfg(test)]

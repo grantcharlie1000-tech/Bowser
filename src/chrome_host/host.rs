@@ -1926,7 +1926,7 @@ fn interaction_admission(view: View,enabled: bool,raw: &str,diagnostic: &mut Tok
     InteractionAdmission::Product(product.take(now))
 }
 
-fn view_accepts_command(view: View, command: &Command) -> bool {
+pub(crate) fn view_accepts_command(view: View, command: &Command) -> bool {
     match command {
         Command::ChromeAction { view: requested, command, .. } => return view.persistent() == Some(*requested) && view_accepts_command(view, command),
         Command::ChromeReady { view: requested, .. } => return view.persistent() == Some(*requested),

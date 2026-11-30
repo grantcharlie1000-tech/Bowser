@@ -456,7 +456,7 @@ pub(crate) fn popup_closed(owner: HWND) {
 
 /// Where the foreground window is relative to the hover layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Foreground {
+pub(crate) enum Foreground {
     /// The browser window or the hover layer itself.
     Here,
     /// A visible window of this application (a dialog, a popup that is open).
@@ -471,7 +471,7 @@ enum Foreground {
 /// Whether the pointer leaving the trigger should close the layer because the user went away:
 /// only another application counts. A hidden popup of our own holding the foreground is not
 /// "away", it is a bug that `heal_foreground` repairs. Pure.
-fn user_is_away(foreground: Foreground) -> bool {
+pub(crate) fn user_is_away(foreground: Foreground) -> bool {
     foreground == Foreground::Other
 }
 

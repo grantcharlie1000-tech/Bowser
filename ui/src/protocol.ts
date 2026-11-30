@@ -17,7 +17,6 @@ import { parseLook, type Look } from './window-logic'; // --- window and panels 
 export type { TabDragCommand, TabGhostMsg } from './tab-drag-protocol';
 // --- end tab ghost ---
 
-export const PROTOCOL_VERSION = 1;
 // Mirrors chrome_host::protocol::MAX_TEXT_CHARS.
 export const MAX_TEXT = 4096;
 /**

@@ -9,7 +9,6 @@ import type { PanelFields } from '../protocol';
 export const LEVELS = ['none', 'trackers', 'ads'] as const;
 export type Level = typeof LEVELS[number];
 export const LEVEL_LABELS: Readonly<Record<Level, string>> = { none: 'None', trackers: 'Trackers', ads: 'Ads' };
-export const LEVEL_ARIA: Readonly<Record<Level, string>> = { none: 'None', trackers: 'Trackers', ads: 'Trackers and ads' };
 export const LEVEL_HINTS: Readonly<Record<Level, string>> = {
   none: 'Nothing is blocked. Cookie notices can still be hidden.',
   trackers: 'Stops tracking and measurement requests. Ads are left alone.',

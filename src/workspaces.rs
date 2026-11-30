@@ -146,10 +146,12 @@ pub const MAX_EMOJI_CHARS: usize = 8;
 const MAX_EMOJI_BYTES: usize = 32;
 
 /// A workspace emoji as typed: trimmed, short, no control characters. `None` for an empty or
-/// unusable text, which leaves the workspace with its icon.
+/// unusable text, which leaves the workspace with its icon. A lone `-` is unusable: the file reads
+/// it as "no emoji".
 pub fn clean_emoji(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()
+        && text != "-"
         && text.chars().count() <= MAX_EMOJI_CHARS
         && text.len() <= MAX_EMOJI_BYTES
         && !text.chars().any(|c| c.is_control() || c.is_whitespace()))

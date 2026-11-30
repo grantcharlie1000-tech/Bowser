@@ -171,7 +171,7 @@ pub fn is_http_default() -> Option<bool> {
     )
 }
 
-fn registration_matches(exe: &Path, read: impl Fn(&str, &str) -> Option<String>) -> bool {
+pub(crate) fn registration_matches(exe: &Path, read: impl Fn(&str, &str) -> Option<String>) -> bool {
     let capabilities = format!(r"{CLIENT}\Capabilities");
     let url_associations = format!(r"{capabilities}\URLAssociations");
     let client_command = format!(r"{CLIENT}\shell\open\command");

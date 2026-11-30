@@ -35,7 +35,7 @@ use windows::{
 const RETRY_DIP: (i32, i32, i32, i32) = (16, 42, 104, 78);
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-enum ViewState {
+pub(crate) enum ViewState {
     #[default]
     Loading,
     Ready,
@@ -59,15 +59,15 @@ impl ViewState {
 }
 
 #[derive(Clone)]
-struct AppView {
-    initial_url: String,
-    current_url: String,
-    state: ViewState,
+pub(crate) struct AppView {
+    pub(crate) initial_url: String,
+    pub(crate) current_url: String,
+    pub(crate) state: ViewState,
     // --- window and panels (thread T9) ---
     /// The count the page title announces ("(3) Inbox"); 0 when none or when notifications are off.
-    unread: u32,
+    pub(crate) unread: u32,
     /// When the page last reloaded (or was created): the periodic reload counts from it.
-    last_reload: Instant,
+    pub(crate) last_reload: Instant,
     // --- end window and panels ---
 }
 
@@ -221,14 +221,14 @@ pub fn register_app(app: &AppRef, web_app: WebApp) {
     if let Some(shared) = shared { register_app_with(shared, web_app); }
 }
 
-struct Registration {
-    view: Rc<RefCell<AppView>>,
-    retired: Option<Rc<RefCell<AppView>>>,
+pub(crate) struct Registration {
+    pub(crate) view: Rc<RefCell<AppView>>,
+    pub(crate) retired: Option<Rc<RefCell<AppView>>>,
 }
 
 /// Rail activation re-registers the current saved app on EVERY click. That is not a remove/re-add:
 /// preserve its exact page registration, navigation/session, unread state and reload timestamp.
-fn retain_or_replace_view(views: &mut HashMap<u32, Rc<RefCell<AppView>>>, id: u32, url: &str) -> Registration {
+pub(crate) fn retain_or_replace_view(views: &mut HashMap<u32, Rc<RefCell<AppView>>>, id: u32, url: &str) -> Registration {
     if let Some(view) = views.get(&id) {
         let unchanged = {
             let view = view.borrow();

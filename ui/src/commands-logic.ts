@@ -28,17 +28,6 @@ export const RESULT_TYPE_LABELS: Readonly<Record<ResultTypeKey, string>> = {
   history: 'History',
   calc: 'Calculator',
 };
-export const RESULT_TYPE_HINTS: Readonly<Record<ResultTypeKey, string>> = {
-  tab: 'tab: or tb:',
-  closed: 'with tab:',
-  workspace: 'workspace:',
-  command: 'command: or cmd:',
-  action: 'action:',
-  bookmark: 'bookmark: or bkm:',
-  note: 'note:',
-  history: 'history:',
-  calc: 'type a sum',
-};
 
 export interface CommandInfo {
   readonly id: string;
@@ -327,8 +316,6 @@ export function conflictText(snapshot: Pick<CommandsSnapshot, 'conflictChord' | 
   return `${snapshot.conflictChord} is already used by ${snapshot.conflictLabel}.`;
 }
 
-export const SHORTCUTS_OFF_NOTE = 'Shortcuts are off. Quick commands (Ctrl+Shift+K) still works so you can turn them back on.';
-export const ALT_MENU_NOTE = 'Alt on its own opens the Bowser menu.';
 
 /**
  * The Keyboard and Quick commands rows that cannot change anything in snapshot `s`, so the page rests

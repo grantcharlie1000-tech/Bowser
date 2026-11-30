@@ -9,6 +9,7 @@
 //! Fields are escaped (`\\`, `\t`, `\n`, `\r`). A line that does not parse is skipped, so one bad line
 //! never loses the rest. Extra records are skipped at the limits; files beyond the read cap are refused.
 
+use crate::line_fields::unescape;
 use std::{fs, io::{self, Read}, path::Path};
 
 use super::parse::{Enclosure, ParsedFeed, ParsedItem, MAX_TITLE_CHARS};
@@ -353,31 +354,6 @@ fn push_record(out: &mut String, fields: &[&str]) {
     out.push('\n');
 }
 
-fn unescape(field: &str) -> String {
-    if !field.contains('\\') {
-        return field.to_owned();
-    }
-    let mut out = String::with_capacity(field.len());
-    let mut chars = field.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {

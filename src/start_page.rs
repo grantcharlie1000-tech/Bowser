@@ -11,6 +11,7 @@
 //! - The settings are flat `settings.txt` keys (`start_*`, `homepage`, `startup`, `startup_pages`),
 //!   parsed and written by [`StartSettings`], which `settings.rs` holds as one field.
 
+use crate::line_fields::{escape, unescape};
 use std::{
     collections::HashMap,
     fs, io,
@@ -621,32 +622,7 @@ pub struct SpeedDialConfig {
     pub thumbs: HashMap<u64, String>,
 }
 
-fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
-}
 
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 fn read_small(path: &Path) -> Option<String> {
     let meta = fs::metadata(path).ok()?;

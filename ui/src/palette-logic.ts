@@ -80,7 +80,6 @@ export const MAX_PALETTE_WORDS = 64;
 export const MAX_QUERY = 256;
 /** Rows shown for a typed query unless the setting says otherwise (src/commands/store.rs DEFAULT_RESULTS). */
 export const MAX_RESULTS = 12;
-export const MIN_LIMIT = 3;
 export const MAX_LIMIT = 30;
 /** Rows per type for an empty query (commands::palette::empty_limit). */
 export const EMPTY_QUERY_LIMIT: Readonly<Record<ResultType, number>> = {
@@ -312,7 +311,7 @@ export const UNTITLED_TAB = 'New tab';
 
 /** The row's label: an untitled tab reads "New tab", never a blank row. */
 export function rowLabel(item: PaletteItem): string {
-  return item.label.trim() === '' ? (item.s === 'tab' ? UNTITLED_TAB : item.detail) : item.label;
+  return item.label.trim() === '' ? (item.s === 'tab' ? UNTITLED_TAB : (item.detail.trim() ? item.detail : 'Untitled')) : item.label;
 }
 
 /** Glyph (an icons.ts name) for each built-in command, by its label; any other command gets the command glyph. */

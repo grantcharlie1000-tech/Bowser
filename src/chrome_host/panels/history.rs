@@ -54,11 +54,12 @@ pub(crate) fn snapshot_with(
         // `favs`: host -> PNG data URI for the unique hosts of the rows that have a sendable cached
         // favicon, capped in count and total size. A host without one is simply absent.
         let mut hosts: Vec<&str> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for row in &model.rows {
             let Row::Entry(index) = row else { continue };
             let Some(line) = model.lines.get(*index) else { continue };
             let host = json::capped(&line.host, 64);
-            if !host.is_empty() && !hosts.contains(&host) { hosts.push(host); }
+            if !host.is_empty() && seen.insert(host) { hosts.push(host); }
         }
         out.object("favs", |favs| {
             let (mut count, mut total) = (0, 0);
