@@ -42,6 +42,7 @@ pub mod performance;
 pub mod permissions;
 pub mod privacy_stats;
 pub mod private;
+mod line_fields;
 pub mod productivity;
 pub mod profile;
 pub mod reader;

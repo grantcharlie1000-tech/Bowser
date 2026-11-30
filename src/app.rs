@@ -1140,7 +1140,7 @@ fn extension_records(
 /// saved by the settings page straight to the file and read at startup or from the file, so memory
 /// holds their startup value. Without this, any later save (a Tabs option, a sidebar drag, the
 /// translate or download settings) put the old value back in the file.
-fn keep_file_owned_keys(settings: &mut crate::settings::Settings, file: &crate::settings::Settings) {
+pub(crate) fn keep_file_owned_keys(settings: &mut crate::settings::Settings, file: &crate::settings::Settings) {
     // `automatic_tab_grouping` is live (`apply_live_settings`), so memory holds it. So is
     // `tracking_prevention` (`apply_privacy_settings` puts it in force on the profile).
     settings.block_youtube_video_ads = file.block_youtube_video_ads;
@@ -8316,7 +8316,7 @@ impl App {
         Self::navigate_tab(app, active, url);
     }
 
-    fn navigate_tab(app: &AppRef, tab_id: TabId, url: &url::Url) {
+    pub(crate) fn navigate_tab(app: &AppRef, tab_id: TabId, url: &url::Url) {
         if app.borrow().closing { return; }
         if !app.borrow().tabs.iter().any(|tab| tab.id == tab_id) {
             // The engine would otherwise create a controller for an id the window already closed.
@@ -9509,7 +9509,7 @@ pub(crate) fn test_show_page(app: &AppRef, id: TabId, address: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::engine::MemoryUsageTarget;
     use std::{cell::RefCell, collections::VecDeque, path::Path, rc::Rc};
@@ -12308,7 +12308,7 @@ mod tests {
         }
     }
 
-    pub(super) fn app_with_pending(bounds: windows::Win32::Foundation::RECT) -> AppRef {
+    pub(crate) fn app_with_pending(bounds: windows::Win32::Foundation::RECT) -> AppRef {
         Rc::new(RefCell::new(App {
             hwnd: HWND::default(),
             edit: HWND::default(),

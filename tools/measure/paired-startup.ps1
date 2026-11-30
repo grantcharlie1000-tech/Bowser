@@ -47,8 +47,9 @@ public static class Native {
 
 $Events = 'window_visible','chrome_painted','engine_ready','html_toolbar_ready','html_chrome_shown','html_popup_ready'
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
-New-Item -ItemType Directory -Force $out | Out-Null
-$work = Join-Path $env:TEMP ('bowser-paired-startup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$out = Join-Path $out ([guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $out | Out-Null
+$work = Join-Path $env:TEMP ('bowser-paired-startup-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null
 $exes = [ordered]@{ baseline = (Resolve-Path $BaselineExe).Path; candidate = (Resolve-Path $CandidateExe).Path }
 
@@ -90,7 +91,13 @@ function Invoke-Launch([string] $Label, [string] $ProfileDir, [string] $LogPath)
     [pscustomobject]$row
 }
 
-foreach ($label in $exes.Keys) { [void](Invoke-Launch $label (Join-Path $work "warm-$label") (Join-Path $out "prime-$label.csv")) }
+foreach ($label in $exes.Keys) {
+    $prime = Invoke-Launch $label (Join-Path $work "warm-$label") (Join-Path $out "prime-$label.csv")
+    $prime | Export-Csv -LiteralPath (Join-Path $out "prime-$label-status.csv") -NoTypeInformation
+    if (!$prime.clean_exit -or $null -eq $prime.html_chrome_shown_ms) {
+        throw "Failed warm-up for $label. Results saved in $out."
+    }
+}
 
 $rows = @()
 for ($i = 0; $i -lt $Pairs; $i++) {
@@ -101,8 +108,10 @@ for ($i = 0; $i -lt $Pairs; $i++) {
             $row = Invoke-Launch $label $profile (Join-Path $out "$kind-$label-$i.csv")
             $row | Add-Member pair $i; $row | Add-Member kind $kind; $row | Add-Member first $order[0]
             $rows += $row
+            $rows | Export-Csv -LiteralPath (Join-Path $out 'paired-startup.csv') -NoTypeInformation
+            if (!$row.clean_exit) { throw "Process group still alive. Stopped after $kind $label $i. Results saved in $out." }
             Write-Host ("pair {0} {1} {2}: visible {3} ms, html_chrome_shown {4} ms, clean {5}" -f $i, $kind, $label, $row.outer_visible_ms, $row.html_chrome_shown_ms, $row.clean_exit)
-            if ($kind -eq 'fresh' -and $row.clean_exit) { Remove-Item -LiteralPath $profile, "$profile.appdata", "$profile-appdata" -Recurse -Force -ErrorAction SilentlyContinue }
+
         }
     }
 }
@@ -110,13 +119,13 @@ $csv = Join-Path $out 'paired-startup.csv'
 $rows | Export-Csv -LiteralPath $csv -NoTypeInformation
 
 function Get-Median([double[]] $xs) { if (-not $xs.Count) { return $null }; $s = $xs | Sort-Object; if ($s.Count % 2) { $s[[int][math]::Floor($s.Count / 2)] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 } }
-$lines = @('# Paired startup', '', "Baseline: $($exes.baseline) (SHA-256 $((Get-FileHash $exes.baseline).Hash))", "Candidate: $($exes.candidate) (SHA-256 $((Get-FileHash $exes.candidate).Hash))", "Pairs: $Pairs, settle $SettleSeconds s, recorded $(Get-Date -Format s). A run counts when its event log was written (Bowser writes it at shutdown). Runs whose process group exited within 90 s: $(@($rows | Where-Object clean_exit).Count) of $($rows.Count).", '', '| Profile | Metric | Baseline median | Candidate median | Median of paired ratios (candidate / baseline) | Valid pairs |', '| --- | --- | --- | --- | --- | --- |')
+$lines = @('# Paired startup', '', "Baseline: $($exes.baseline) (SHA-256 $((Get-FileHash $exes.baseline).Hash))", "Candidate: $($exes.candidate) (SHA-256 $((Get-FileHash $exes.candidate).Hash))", "Pairs: $Pairs, settle $SettleSeconds s, recorded $(Get-Date -Format s). Each included run presented the HTML chrome and exited cleanly. Runs whose process group exited within 90 s: $(@($rows | Where-Object clean_exit).Count) of $($rows.Count).", '', '| Profile | Metric | Baseline median | Candidate median | Median of paired ratios (candidate / baseline) | Valid pairs |', '| --- | --- | --- | --- | --- | --- |')
 foreach ($kind in 'fresh','warm') {
     foreach ($metric in @('outer_visible_ms', 'host_private_mb') + ($Events | ForEach-Object { "${_}_ms" })) {
         $ratios = @(); $a = @(); $b = @()
         for ($i = 0; $i -lt $Pairs; $i++) {
-            $ra = $rows | Where-Object { $_.pair -eq $i -and $_.kind -eq $kind -and $_.exe -eq 'baseline' -and $null -ne $_.window_visible_ms }
-            $rb = $rows | Where-Object { $_.pair -eq $i -and $_.kind -eq $kind -and $_.exe -eq 'candidate' -and $null -ne $_.window_visible_ms }
+            $ra = $rows | Where-Object { $_.pair -eq $i -and $_.kind -eq $kind -and $_.exe -eq 'baseline' -and $_.clean_exit -and $null -ne $_.html_chrome_shown_ms }
+            $rb = $rows | Where-Object { $_.pair -eq $i -and $_.kind -eq $kind -and $_.exe -eq 'candidate' -and $_.clean_exit -and $null -ne $_.html_chrome_shown_ms }
             if ($ra -and $rb -and $null -ne $ra.$metric -and $null -ne $rb.$metric -and [double]$ra.$metric -gt 0) {
                 $a += [double]$ra.$metric; $b += [double]$rb.$metric; $ratios += [double]$rb.$metric / [double]$ra.$metric
             }

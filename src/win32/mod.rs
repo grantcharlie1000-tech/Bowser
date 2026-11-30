@@ -19,7 +19,7 @@ mod menu;
 // --- popup host (lane M) ---
 mod html_popup;
 // --- hover layer ---
-mod html_hover;
+pub(crate) mod html_hover;
 // --- omnibox suggest ---
 mod html_suggest;
 // --- end omnibox suggest ---
@@ -43,7 +43,7 @@ pub(crate) use panel_history::{
 };
 mod html_panel;
 mod flyout;
-mod html_dialog;
+pub(crate) mod html_dialog;
 // --- end panel host ---
 mod panel_widgets;
 pub mod panel_webapp;
@@ -71,7 +71,7 @@ pub(crate) mod start_ui; // the start page over a blank new tab (docs/design/sta
 // --- end split view ---
 mod tab_ghost; // the native ghost of a held tab (docs/design/tab-drag.md)
 mod tear_off; // a tab dragged out of its window (docs/design/tab-drag.md)
-mod window;
+pub(crate) mod window;
 
 pub(crate) use window::{
     gated_chords, refresh_edit_font, refresh_theme, schedule_power_timer, set_link_timer, set_tab_tick, set_theme_timer,
@@ -474,3 +474,22 @@ pub(crate) use window::queue_engine_context_menu;
 
 #[cfg(all(test, feature = "experimental-engine-context-menu"))]
 pub(crate) use window::set_app_menu_probe_hooks;
+
+/// Registers a child window class whose messages use the default Win32 procedure.
+fn register_container_class(name: windows::core::PCWSTR) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, RegisterClassW, WNDCLASSW};
+
+    unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    let class = WNDCLASSW {
+        hInstance: unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default(),
+        lpfnWndProc: Some(procedure),
+        lpszClassName: name,
+        ..Default::default()
+    };
+    unsafe { RegisterClassW(&class) != 0 }
+}

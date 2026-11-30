@@ -312,7 +312,7 @@ export const UNTITLED_TAB = 'New tab';
 
 /** The row's label: an untitled tab reads "New tab", never a blank row. */
 export function rowLabel(item: PaletteItem): string {
-  return item.label.trim() === '' ? (item.s === 'tab' ? UNTITLED_TAB : item.detail) : item.label;
+  return item.label.trim() === '' ? (item.s === 'tab' ? UNTITLED_TAB : (item.detail.trim() ? item.detail : 'Untitled')) : item.label;
 }
 
 /** Glyph (an icons.ts name) for each built-in command, by its label; any other command gets the command glyph. */

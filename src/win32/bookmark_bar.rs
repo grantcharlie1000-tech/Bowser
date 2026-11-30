@@ -13,11 +13,11 @@ use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc, time::SystemTi
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, IsWindow, RegisterClassW, SetWindowPos, ShowWindow, HWND_TOP,
-            SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+            CreateWindowExW, DestroyWindow, GetCursorPos, IsWindow, SetWindowPos, ShowWindow, HWND_TOP,
+            SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
     core::{w, PCWSTR},
@@ -129,20 +129,10 @@ pub(crate) fn reserved_viewport(viewport: crate::chrome::layout::Rect, reserve: 
 // ----- the host -----
 
 fn register_class() -> bool {
-    thread_local! { static REGISTERED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
-    if let Some(done) = REGISTERED.with(|slot| slot.get()) {
-        return done;
-    }
-    let instance = unsafe { GetModuleHandleW(None) }.map(|module| module.into()).unwrap_or_default();
-    let class = WNDCLASSW { lpfnWndProc: Some(container_proc), hInstance: instance, lpszClassName: CLASS, ..Default::default() };
-    let ok = unsafe { RegisterClassW(&class) } != 0;
-    REGISTERED.with(|slot| slot.set(Some(ok)));
-    ok
+    thread_local! { static REGISTERED: bool = super::register_container_class(CLASS); }
+    REGISTERED.with(|registered| *registered)
 }
 
-unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-}
 
 fn fail(owner: HWND) {
     let _ = with(owner, |rt| rt.failed = true);

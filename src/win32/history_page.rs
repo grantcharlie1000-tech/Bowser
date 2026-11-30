@@ -15,11 +15,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, RECT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, IsWindow, RegisterClassW, SetWindowPos,
-            ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD,
+            CreateWindowExW, DestroyWindow, IsWindow, SetWindowPos,
+            ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WS_CHILD,
             WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
@@ -162,20 +162,10 @@ pub(crate) fn pane(owner: HWND, app: &AppRef) -> Option<Pane> {
 // ----- the host and its container window -----
 
 fn register_class() -> bool {
-    thread_local! { static REGISTERED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
-    if let Some(done) = REGISTERED.with(|slot| slot.get()) {
-        return done;
-    }
-    let instance = unsafe { GetModuleHandleW(None) }.map(|module| module.into()).unwrap_or_default();
-    let class = WNDCLASSW { lpfnWndProc: Some(container_proc), hInstance: instance, lpszClassName: CLASS, ..Default::default() };
-    let ok = unsafe { RegisterClassW(&class) } != 0;
-    REGISTERED.with(|slot| slot.set(Some(ok)));
-    ok
+    thread_local! { static REGISTERED: bool = super::register_container_class(CLASS); }
+    REGISTERED.with(|registered| *registered)
 }
 
-unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-}
 
 /// The host could not be created or its page failed: the window falls back to the History side
 /// panel, and an open history tab is left showing the blank-tab surface.

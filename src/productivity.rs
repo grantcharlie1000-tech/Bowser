@@ -7,6 +7,7 @@
 //! import bookmarks/history through [`add_bookmark`] and [`add_history_entry`] so both features
 //! share the same bounded on-disk format. No account or network state is involved.
 
+pub(crate) use crate::line_fields::{escape, unescape};
 use std::{
     fs,
     io::Write,
@@ -1084,16 +1085,21 @@ pub(crate) fn search_history_strict(path: &Path, query: &str, limit: usize) -> s
         if let Some(cached) = cache.iter().find(|cached| cached.path == path && cached.stamp == stamp) {
             let queued = lock_history(&PENDING_HISTORY).iter().any(|(queued, _)| queued == path);
             if !queued {
-                return Ok(search_entries(&cached.entries, query, limit));
+                return Ok(search_entries_ref(&cached.entries, query, limit));
             }
         }
     }
     // Not parsed yet, or visits wait to be written: search the merged list.
-    read_history_locked(path).map(|entries| search_entries(&entries, query, limit))
+    read_history_locked(path).map(|entries| search_entries_ref(&entries, query, limit))
+}
+
+/// Search visits already read, newest first.
+pub fn search_entries(entries: Vec<HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
+    search_entries_ref(&entries, query, limit)
 }
 
 /// [`search_history`] over `entries`.
-fn search_entries(entries: &[HistoryEntry], query: &str, limit: usize) -> Vec<HistoryEntry> {
+fn search_entries_ref(entries: &[HistoryEntry], query: &str, limit: usize) -> Vec<HistoryEntry> {
     let query = query.trim().to_lowercase();
     if entries.is_sorted_by_key(|entry| entry.0) {
         // The file is oldest first. Walked from the end, with visits of one second kept in file
@@ -1284,35 +1290,6 @@ fn valid_http_url(url: &str) -> Option<String> {
     Some(parsed.to_string())
 }
 
-pub(crate) fn escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-pub(crate) fn unescape(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {
@@ -1343,7 +1320,7 @@ mod tests {
                 entries.sort_by_key(|entry| entry.0);
             }
             proptest::prop_assert_eq!(
-                search_entries(&entries, &query, limit),
+                search_entries_ref(&entries, &query, limit),
                 search_entries_by_copy(entries.clone(), &query, limit)
             );
         }

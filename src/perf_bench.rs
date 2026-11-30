@@ -37,6 +37,18 @@ use crate::{
     theme,
 };
 
+// This adapter lets the same harness call the original browser's owned-vector API.
+#[allow(dead_code)]
+trait BaselinePatterns {
+    fn patterns_for_tab(&self, host: &str, private: bool) -> Vec<String>;
+}
+
+impl BaselinePatterns for BlockerState {
+    fn patterns_for_tab(&self, host: &str, private: bool) -> Vec<String> {
+        if private { self.blocked_url_patterns_private(host) } else { self.blocked_url_patterns(host) }
+    }
+}
+
 const SAMPLES: usize = 15;
 const SAMPLE_TARGET: Duration = Duration::from_millis(20);
 
@@ -140,7 +152,7 @@ fn bench(name: &str, units: u64, mut op: impl FnMut()) {
 
 /// Times `op` on a new input from `setup` each call (work that only happens once per input, such
 /// as a first read). Only `op` is timed. One call is one sample.
-fn bench_fresh<S>(name: &str, units: u64, mut setup: impl FnMut(usize) -> S, mut op: impl FnMut(S)) {
+fn bench_fresh<S>(name: &str, units: u64, mut setup: impl FnMut(usize) -> S, mut op: impl FnMut(&S)) {
     if !wanted(name) {
         return;
     }
@@ -148,7 +160,7 @@ fn bench_fresh<S>(name: &str, units: u64, mut setup: impl FnMut(usize) -> S, mut
         .map(|index| {
             let input = setup(index);
             let started = Instant::now();
-            op(input);
+            op(&input);
             started.elapsed().as_nanos() as f64 / units as f64
         })
         .skip(1)
@@ -261,10 +273,10 @@ fn blocker_benches() {
         ("blocker_page_patterns_own_rules_builtin", &builtin, &PAGE_HOSTS[3..4]),
         ("blocker_page_patterns_own_rules_large_list", &large, &PAGE_HOSTS[3..4]),
     ] {
-        println!("INFO\t{name}\tpatterns={}", state.blocked_url_patterns(pages[0]).len());
+        println!("INFO\t{name}\tpatterns={}", state.patterns_for_tab(pages[0], false).len());
         bench(name, pages.len() as u64, || {
             for page in pages {
-                black_box(state.blocked_url_patterns(black_box(page)));
+                black_box(state.patterns_for_tab(black_box(page), false));
             }
         });
     }
@@ -294,7 +306,7 @@ fn blocker_benches() {
         black_box(state.request_filters());
     });
     bench_fresh("startup_blocker_pattern_table", 1, |_| BlockerState::load_deferred(&dir, &[], noop_wake), |state| {
-        black_box(state.blocked_url_patterns("www.example.com"));
+        black_box(state.patterns_for_tab("www.example.com", false));
     });
     bench_fresh(
         "blocker_first_tab_large_list",
@@ -369,7 +381,7 @@ fn history_benches() {
     // The first read of a file parses it. 32 copies: the parse cache holds 16, so each read is new.
     let copies: Vec<PathBuf> = (0..32).map(|n| write_history_file(&dir, &format!("history-{n}.txt"), &text)).collect();
     bench_fresh("history_first_read_parse", 1, |index| copies[index % copies.len()].clone(), |path| {
-        black_box(productivity::read_history(&path));
+        black_box(productivity::read_history(path));
     });
     // At launch (and after a deletion) the address bar's ranked list is rebuilt from every visit.
     bench("history_build_suggestion_list", 1, || {

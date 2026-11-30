@@ -31,6 +31,7 @@
 //! data and cookies are never written. A corrupt or partial file is ignored (and left in place
 //! until the next successful save, which first backs it up to `session.prev`).
 
+use crate::line_fields::unescape;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -482,28 +483,6 @@ fn parse_file(text: &str) -> Result<Option<Session>, ()> {
     Session::parse(text).map(Some).ok_or(())
 }
 
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StartDecision {

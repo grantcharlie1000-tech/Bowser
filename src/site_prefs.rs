@@ -29,6 +29,8 @@ pub const FILE_NAME: &str = "site-prefs.txt";
 pub const MAX_FILE_BYTES: usize = 256 * 1024;
 /// Why a change was refused when the file could not be read: saving would replace every stored line.
 const UNREADABLE: &str = "the site preferences file could not be read, so it was not changed";
+/// `load` reads a file over [`MAX_FILE_BYTES`] as unreadable, so one is never written.
+const TOO_LARGE: &str = "the site preferences file would be too large to read back, so it was not changed";
 /// Largest number of sites with stored preferences.
 pub const MAX_SITES: usize = 2048;
 
@@ -144,7 +146,7 @@ impl SitePrefs {
     }
 }
 
-type Sites = BTreeMap<String, SitePrefs>;
+pub(crate) type Sites = BTreeMap<String, SitePrefs>;
 
 /// Stored preferences, keyed by canonical origin. A change is written to disk before it counts, so
 /// the in-memory store always matches the file.
@@ -235,7 +237,12 @@ impl SitePrefsStore {
             return Err(io::Error::other("too many sites with stored preferences"));
         }
         self.write(origin, next);
-        crate::background_write::queue(path, serialise(&self.sites).into_bytes());
+        let text = serialise(&self.sites);
+        if text.len() > MAX_FILE_BYTES {
+            self.write(origin, previous.unwrap_or_default());
+            return Err(io::Error::other(TOO_LARGE));
+        }
+        crate::background_write::queue(path, text.into_bytes());
         Ok(())
     }
 
@@ -317,12 +324,16 @@ impl SitePrefsStore {
         if self.unreadable {
             return Err(io::Error::other(UNREADABLE));
         }
+        let text = serialise(&self.sites);
+        if text.len() > MAX_FILE_BYTES {
+            return Err(io::Error::other(TOO_LARGE));
+        }
         // In order with a zoom still queued for the writer thread.
-        crate::background_write::write_now(path, serialise(&self.sites).as_bytes())
+        crate::background_write::write_now(path, text.as_bytes())
     }
 }
 
-fn parse(text: &str) -> Sites {
+pub(crate) fn parse(text: &str) -> Sites {
     let mut sites = Sites::new();
     for line in text.lines() {
         let line = line.trim();
@@ -367,7 +378,7 @@ fn parse(text: &str) -> Sites {
     sites
 }
 
-fn serialise(sites: &Sites) -> String {
+pub(crate) fn serialise(sites: &Sites) -> String {
     let mut text = String::from(HEADER);
     for (origin, prefs) in sites {
         if let Some(zoom) = prefs.zoom {

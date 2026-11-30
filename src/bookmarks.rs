@@ -1,4 +1,5 @@
 //! Per-profile bookmark tree stored separately from the legacy importer file.
+use crate::line_fields::{escape, unescape};
 use std::{
     collections::HashMap,
     fs, io,
@@ -912,32 +913,38 @@ impl BookmarkStore {
                 kind,
             });
         }
-        let valid_ids = s
-            .items
-            .iter()
-            .filter(|i| matches!(i.kind, BookmarkKind::Folder))
-            .map(|i| i.id)
-            .collect::<std::collections::HashSet<_>>();
-        s.items
-            .retain(|i| i.parent.is_none_or(|p| valid_ids.contains(&p)));
-        // A folder that is its own ancestor (a damaged or hand-edited file) moves to the top level with
-        // the rest of its cycle, so every walk up the tree ends and nothing is lost.
-        let parents: HashMap<u64, Option<u64>> = s.items.iter().map(|i| (i.id, i.parent)).collect();
-        let in_cycle = |id: u64| {
-            let mut at = parents.get(&id).copied().flatten();
-            for _ in 0..=parents.len() {
-                match at {
-                    None => return false,
-                    Some(p) if p == id => return true,
-                    Some(p) => at = parents.get(&p).copied().flatten(),
+        // Follow each folder chain once. Move items with missing parents
+        // and the members of a cycle to the root so their children stay reachable.
+        let folders: HashMap<_, _> = s.items.iter()
+            .filter(|item| item.kind == BookmarkKind::Folder)
+            .map(|item| (item.id, item.parent))
+            .collect();
+        let mut done = std::collections::HashSet::new();
+        let mut cyclic = std::collections::HashSet::<u64>::new();
+        let mut chain = Vec::new();
+        let mut positions = HashMap::new();
+        for &id in folders.keys() {
+            if done.contains(&id) { continue; }
+            let mut parent = Some(id);
+            loop {
+                let Some(at) = parent else { break };
+                if done.contains(&at) { break; }
+                let Some(&next) = folders.get(&at) else { break };
+                if let Some(&start) = positions.get(&at) {
+                    cyclic.extend(chain[start..].iter().copied());
+                    break;
                 }
+                positions.insert(at, chain.len());
+                chain.push(at);
+                parent = next;
             }
-            false
-        };
-        let cyclic: std::collections::HashSet<u64> =
-            s.items.iter().filter(|i| in_cycle(i.id)).map(|i| i.id).collect();
-        for item in s.items.iter_mut().filter(|i| cyclic.contains(&i.id)) {
-            item.parent = None;
+            done.extend(chain.drain(..));
+            positions.clear();
+        }
+        for item in &mut s.items {
+            if cyclic.contains(&item.id) || item.parent.is_some_and(|id| !folders.contains_key(&id)) {
+                item.parent = None;
+            }
         }
         // "Other bookmarks" is a folder at the top level, or there is none.
         let items = &s.items;
@@ -1037,7 +1044,12 @@ fn valid_url(s: &str) -> Option<String> {
         return None;
     }
     let u = url::Url::parse(s).ok()?;
-    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    // The stored form can be longer than the typed one (`é` becomes `%C3%A9`), and `parse` checks
+    // the stored form: one over the limit would be saved and then dropped by the next load.
+    if u.as_str().len() > 2048
+        || !matches!(u.scheme(), "http" | "https")
+        || !u.username().is_empty()
+        || u.password().is_some()
     {
         None
     } else {
@@ -1055,34 +1067,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-fn unescape(s: &str) -> String {
-    let mut o = String::new();
-    let mut c = s.chars();
-    while let Some(x) = c.next() {
-        if x != '\\' {
-            o.push(x)
-        } else {
-            match c.next() {
-                Some('t') => o.push('\t'),
-                Some('n') => o.push('\n'),
-                Some('r') => o.push('\r'),
-                Some('\\') => o.push('\\'),
-                Some(x) => {
-                    o.push('\\');
-                    o.push(x)
-                }
-                None => o.push('\\'),
-            }
-        }
-    }
-    o
 }
 fn invalid_input(s: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, s)

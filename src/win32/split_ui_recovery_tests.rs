@@ -1,6 +1,7 @@
 //! Real, never-shown native children; callbacks and cleanup use the production split host path.
 use super::*;
 use std::cell::Cell;
+use windows::Win32::Foundation::LRESULT;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE, WS_POPUP, WS_VISIBLE};
 
 struct Fixture { owner: HWND }

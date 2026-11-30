@@ -415,15 +415,15 @@ fn exit_native_picture_in_picture(webview: &ICoreWebView2) {
 /// A browser shortcut pressed while a page has focus. The WebView2 accelerator is consumed and the chord is
 /// re-posted to the main window as `WM_SHORTCUT_KEY`, which runs the same command as the omnibox path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ShortcutForward {
-    key: u32,
+pub(crate) struct ShortcutForward {
+    pub(crate) key: u32,
     ctrl: bool,
     shift: bool,
     alt: bool,
     /// False for an auto-repeat of a toggle (`shortcuts::is_toggle`): the key is still consumed, so
     /// the page never sees part of a browser chord, but the command does not run again. The chrome
     /// path does the same in `accel_command_gated`.
-    run: bool,
+    pub(crate) run: bool,
 }
 
 impl ShortcutForward {
@@ -453,7 +453,7 @@ fn shortcut_forward(
 /// (`crate::commands`), and a typing key is never a shortcut from a page. `repeat` is the
 /// event's `WasKeyDown`: a held toggle chord runs once (see [`ShortcutForward::run`]).
 #[allow(clippy::too_many_arguments)]
-fn shortcut_forward_on_page(
+pub(crate) fn shortcut_forward_on_page(
     key: u32,
     kind: COREWEBVIEW2_KEY_EVENT_KIND,
     ctrl: bool,
@@ -988,7 +988,7 @@ thread_local! {
 
 /// Whether the tab with controller lifetime `tab` holds the worker filter of the profile whose
 /// holder is `holder`, taking it when no live tab does. A closed tab never takes it.
-fn claim_worker_filter(holder: &mut Option<Rc<Cell<bool>>>, tab: &Rc<Cell<bool>>) -> bool {
+pub(crate) fn claim_worker_filter(holder: &mut Option<Rc<Cell<bool>>>, tab: &Rc<Cell<bool>>) -> bool {
     if !tab.get() {
         return false;
     }
@@ -1053,7 +1053,7 @@ fn worker_request_source(kind: COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS) -
 /// handler happened to receive it says nothing about it: its `Origin`, else its `Referer`, names the
 /// site that made it. Neither (or an opaque `null` origin) leaves it empty, which is judged like a
 /// request from a page not yet known: every listed host is third-party.
-fn worker_request_site(origin: Option<&str>, referer: Option<&str>) -> String {
+pub(crate) fn worker_request_site(origin: Option<&str>, referer: Option<&str>) -> String {
     [origin, referer]
         .into_iter()
         .flatten()
@@ -1333,9 +1333,9 @@ const NETWORK_ENABLE_PARAMS: &str =
 
 /// Sends `urlPatterns`. If that call is rejected, sends the legacy `urls` list instead. Current
 /// Edge accepts `urlPatterns`, so the legacy JSON is built only after a rejection.
-fn push_blocked_urls(webview: &ICoreWebView2, patterns: Rc<[String]>, block: &TabBlockState) {
+fn push_blocked_urls(webview: &ICoreWebView2, patterns: std::sync::Arc<[String]>, block: &TabBlockState) {
     let target = webview.clone();
-    let rejected = Rc::clone(&patterns);
+    let rejected = std::sync::Arc::clone(&patterns);
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
         if error.is_err() || devtools_protocol_error(&result) {
             let legacy = blocked_urls_legacy_params(&rejected);
@@ -1359,19 +1359,19 @@ fn push_blocked_urls(webview: &ICoreWebView2, patterns: Rc<[String]>, block: &Ta
 
 /// Enables the Network domain once, then installs the blocked-URL list. A failed enable still
 /// sends the list, in case the domain was already on.
-fn enable_network_then_block(webview: &ICoreWebView2, block: &Rc<TabBlockState>, patterns: Rc<[String]>) {
+fn enable_network_then_block(webview: &ICoreWebView2, block: &Rc<TabBlockState>, patterns: std::sync::Arc<[String]>) {
     if block.network_enabled.get() {
         push_blocked_urls(webview, patterns, block);
         return;
     }
     let target = webview.clone();
     let armed = Rc::clone(block);
-    let queued_patterns = Rc::clone(&patterns);
+    let queued_patterns = std::sync::Arc::clone(&patterns);
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |error, result| {
         if error.is_ok() && !devtools_protocol_error(&result) {
             armed.network_enabled.set(true);
         }
-        push_blocked_urls(&target, Rc::clone(&queued_patterns), &armed);
+        push_blocked_urls(&target, std::sync::Arc::clone(&queued_patterns), &armed);
         Ok(())
     }));
     let method = HSTRING::from("Network.enable");
@@ -1739,11 +1739,7 @@ fn refresh_blocked_urls(
         .borrow()
         .as_ref()
         .is_some_and(|(_, previous_level, _, _)| *previous_level != level);
-    let patterns = if private {
-        state.blocked_url_patterns_private(top_host)
-    } else {
-        state.blocked_url_patterns(top_host)
-    };
+    let patterns = state.patterns_for_tab(top_host, private);
     // A build that changed the rules since this tab registered its request filters (only once the
     // webview is configured) registers them again.
     let stale_filters = block.request_filters.borrow().as_ref().is_some_and(|(registered, _)| *registered != generation);
@@ -1837,7 +1833,7 @@ thread_local! {
 /// registers that `*`: WebView2 may raise a worker request on any CoreWebView2 of the profile that
 /// filters for workers. A `*` from the blocker (a rule that can match any URL) keeps every page
 /// request, and every worker request on the holder, as before.
-fn request_filter_uris(
+pub(crate) fn request_filter_uris(
     filters: Vec<String>,
     workers: bool,
 ) -> Vec<(String, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS)> {

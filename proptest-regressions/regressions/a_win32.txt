@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c45fc31b4e87b1e45a2eb873fbc525fa0884d455ff14fff5dff54f3af313db6d # shrinks to owner = RECT { left: 0, top: 907, right: 1, bottom: 3598 }, work = RECT { left: 0, top: 0, right: 1, bottom: 1 }, w = 1, h = 1, fit = false
+cc 2e8a50a43c2f6e907283d8660275ba39f91618af420fa890707c23caeba4bfa7 # shrinks to count = 3, index = Some(2)

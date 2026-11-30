@@ -5114,7 +5114,7 @@ fn hit(hwnd: HWND, x: i32, y: i32) -> Hit {
 /// (`WindowChrome::html_waiting`), so it must not answer clicks or hovers either (a hover would
 /// open the native tab card over plain chrome). A tab in the horizontal row becomes the empty
 /// strip, which drags the window like the rest of the title bar; anything else becomes nothing.
-fn inert_while_waiting(found: Hit, waiting: [bool; 3]) -> Hit {
+pub(crate) fn inert_while_waiting(found: Hit, waiting: [bool; 3]) -> Hit {
     let view = match found {
         Hit::Back | Hit::Forward | Hit::Reload | Hit::Omnibox | Hit::SiteInfo | Hit::Split | Hit::MainMenu => 0,
         Hit::Tab(_) | Hit::TabClose(_) | Hit::GroupBall(_) => return if waiting[1] { Hit::CaptionArea } else { found },
@@ -6269,7 +6269,7 @@ fn workspace_glyph_name(icon: crate::workspaces::WorkspaceIcon) -> &'static str 
 /// moving the keyboard would dismiss it. Enter in the omnibox (`submitted`) hands the keyboard to the
 /// page it opens whatever was typed or claimed before: left in the omnibox, the caret would blink
 /// forever behind a settled page. Pure.
-fn should_focus_page_after_commit(omnibox_focused: bool, edited: bool, claimed: bool, submitted: bool, blank_page: bool, popup_open: bool) -> bool {
+pub(crate) fn should_focus_page_after_commit(omnibox_focused: bool, edited: bool, claimed: bool, submitted: bool, blank_page: bool, popup_open: bool) -> bool {
     omnibox_focused && (submitted || (!edited && !claimed)) && !blank_page && !popup_open
 }
 
@@ -6316,12 +6316,12 @@ fn import_offer_entries() -> Vec<Entry> {
 /// Where a rail context menu opens: at the pointer, but never over the rail itself, so the menu
 /// goes rightwards into the window instead of off its left edge. `rail_right` is the client x where
 /// the rail ends. Pure.
-fn rail_menu_anchor(pointer: POINT, rail_right: i32) -> POINT {
+pub(crate) fn rail_menu_anchor(pointer: POINT, rail_right: i32) -> POINT {
     POINT { x: pointer.x.max(rail_right), y: pointer.y }
 }
 
 /// Whether "Move up" and "Move down" can do anything for the workspace at `index` of `count`. Pure.
-fn workspace_move_enabled(index: Option<usize>, count: usize) -> (bool, bool) {
+pub(crate) fn workspace_move_enabled(index: Option<usize>, count: usize) -> (bool, bool) {
     match index {
         Some(index) => (index > 0, index + 1 < count),
         None => (false, false),

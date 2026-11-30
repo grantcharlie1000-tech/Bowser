@@ -66,7 +66,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 
 pub const BUILTIN_LIST: &str = include_str!("blocklist.txt");
@@ -735,7 +735,7 @@ pub fn exact_url_patterns<'a>(
 /// patterns of its own site, so a site change filters instead of formatting every pattern again.
 struct DevtoolsPatterns {
     /// Every pattern, in the order a page's list is sent in. Shared with each page that drops none.
-    patterns: Rc<[String]>,
+    patterns: Arc<[String]>,
     /// For each pattern, the index of its rule host's site in `sites`.
     pattern_sites: Vec<u32>,
     sites: HashMap<Box<str>, u32>,
@@ -796,14 +796,14 @@ impl DevtoolsPatterns {
     /// The patterns for a document on `page_host` (lowercase, as a URL host is): every pattern
     /// whose rule host is not on the page's registrable domain, nor a public suffix above the page
     /// (see [`rule_host_covers_page`]). A public-suffix rule host is its own site key here.
-    fn for_page(&self, page_host: &str) -> Rc<[String]> {
+    fn for_page(&self, page_host: &str) -> Arc<[String]> {
         let own: Vec<u32> = std::iter::once(registrable_domain(page_host))
             .chain(host_suffixes(page_host).filter(|suffix| is_public_suffix(suffix)))
             .filter_map(|site| self.sites.get(site).copied())
             .collect();
         if own.is_empty() {
             // No rule is for this page's own site (nearly every page): the whole list, not a copy.
-            return Rc::clone(&self.patterns);
+            return Arc::clone(&self.patterns);
         }
         self.patterns
             .iter()
@@ -874,13 +874,22 @@ impl SubstringIndex {
     /// Whether `check` accepts a rule that can match `text`. Rules whose anchor is not in `text`
     /// are never passed to it.
     fn any(&self, text: &[u8], mut check: impl FnMut(usize) -> bool) -> bool {
+        let mut checked = [0u64; MAX_SUBSTRING_RULES.div_ceil(64)];
         self.unanchored.iter().any(|&rule| check(rule as usize))
             || (!self.anchors.is_empty()
                 && text.windows(ANCHOR_BYTES).any(|window| {
                     let anchor = folded(window);
                     let (word, bit) = anchor_bit(anchor);
                     self.seen[word] & bit != 0
-                        && self.anchors.iter().any(|&(known, rule)| known == anchor && check(rule as usize))
+                        && self.anchors.iter().any(|&(known, rule)| {
+                            if known != anchor { return false; }
+                            let rule = usize::from(rule);
+                            let bit = 1u64 << (rule % 64);
+                            let word = &mut checked[rule / 64];
+                            if *word & bit != 0 { return false; }
+                            *word |= bit;
+                            check(rule)
+                        })
                 }))
     }
 }
@@ -1650,21 +1659,25 @@ impl BlockerState {
 
     /// DevTools `Network.setBlockedURLs` patterns for a normal tab's document on `page_host`
     /// (empty when the blocker does not apply there).
-    pub fn blocked_url_patterns(&self, page_host: &str) -> Rc<[String]> {
-        self.devtools_patterns(page_host, self.level_for(page_host, false))
+    pub fn blocked_url_patterns(&self, page_host: &str) -> Vec<String> {
+        self.patterns_for_tab(page_host, false).to_vec()
     }
 
     /// As [`Self::blocked_url_patterns`], but for a private tab.
-    pub fn blocked_url_patterns_private(&self, page_host: &str) -> Rc<[String]> {
-        self.devtools_patterns(page_host, self.level_for(page_host, true))
+    pub fn blocked_url_patterns_private(&self, page_host: &str) -> Vec<String> {
+        self.patterns_for_tab(page_host, true).to_vec()
+    }
+
+    pub(crate) fn patterns_for_tab(&self, page_host: &str, private: bool) -> Arc<[String]> {
+        self.devtools_patterns(page_host, self.level_for(page_host, private))
     }
 
     /// Host patterns, then the exact-URL patterns, then the prefix-rule patterns, each sorted,
     /// minus those for `page_host`'s own site. Each level's full list is built once (see
     /// [`DevtoolsPatterns`]); each call only filters it.
-    fn devtools_patterns(&self, page_host: &str, level: Level) -> Rc<[String]> {
+    fn devtools_patterns(&self, page_host: &str, level: Level) -> Arc<[String]> {
         match level {
-            Level::None => Rc::from([]),
+            Level::None => Arc::from([]),
             Level::Trackers => self
                 .devtools_trackers
                 .get_or_init(|| DevtoolsPatterns::new(&self.trackers))
@@ -1924,6 +1937,19 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_anchor_checks_each_candidate_once() {
+        let mut index = SubstringIndex::default();
+        index.add("prefix-aaaa", 0);
+        index.add("second-aaaa", 1);
+        let mut calls = [0; 2];
+        assert!(!index.any(&[b'a'; MAX_MATCH_TEXT_BYTES], |rule| {
+            calls[rule] += 1;
+            false
+        }));
+        assert_eq!(calls, [1, 1]);
+    }
 
     fn state(list: &str, allow: &[&str]) -> BlockerState {
         let mut matcher = Blocker::default();
@@ -3524,8 +3550,8 @@ mod tests {
             prefix.dedup();
             fresh.append(&mut prefix);
             // Twice: the second call filters the cached list again.
-            assert_eq!(s.blocked_url_patterns(page).to_vec(), fresh, "{page}");
-            assert_eq!(s.blocked_url_patterns(page).to_vec(), fresh, "{page}");
+            assert_eq!(s.blocked_url_patterns(page), fresh, "{page}");
+            assert_eq!(s.blocked_url_patterns(page), fresh, "{page}");
         }
     }
 

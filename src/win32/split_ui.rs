@@ -15,13 +15,13 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Gdi::ScreenToClient,
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetSystemMetrics, IsWindow,
-            RegisterClassW, SetWindowPos, ShowWindow, HWND_TOP, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE,
-            SWP_SHOWWINDOW, SW_HIDE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+            CreateWindowExW, DestroyWindow, GetCursorPos, GetSystemMetrics, IsWindow,
+            SetWindowPos, ShowWindow, HWND_TOP, SM_CXDRAG, SM_CYDRAG, SWP_NOACTIVATE,
+            SWP_SHOWWINDOW, SW_HIDE, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
     core::{w, PCWSTR},
@@ -122,20 +122,10 @@ fn tab_of_wire(app: &AppRef, id: u32) -> Option<TabId> {
 // ----- the host and its container window -----
 
 fn register_class() -> bool {
-    thread_local! { static REGISTERED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
-    if let Some(done) = REGISTERED.with(|slot| slot.get()) {
-        return done;
-    }
-    let instance = unsafe { GetModuleHandleW(None) }.map(|module| module.into()).unwrap_or_default();
-    let class = WNDCLASSW { lpfnWndProc: Some(container_proc), hInstance: instance, lpszClassName: CLASS, ..Default::default() };
-    let ok = unsafe { RegisterClassW(&class) } != 0;
-    REGISTERED.with(|slot| slot.set(Some(ok)));
-    ok
+    thread_local! { static REGISTERED: bool = super::register_container_class(CLASS); }
+    REGISTERED.with(|registered| *registered)
 }
 
-unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-}
 
 /// Only an existing runtime with the captured lease may accept an asynchronous callback.
 fn with_current<T>(owner: HWND, lease: &Lease, f: impl FnOnce(&mut Runtime) -> T) -> Option<T> {

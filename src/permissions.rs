@@ -147,7 +147,7 @@ pub fn origin_of(uri: &str) -> Option<String> {
     (origin != "null").then_some(origin)
 }
 
-type Rules = BTreeMap<String, BTreeMap<Permission, Decision>>;
+pub(crate) type Rules = BTreeMap<String, BTreeMap<Permission, Decision>>;
 
 /// Stored decisions, keyed by canonical origin. Changes are written to disk before they count, so the
 /// in-memory store always matches the file.
@@ -288,11 +288,16 @@ impl PermissionStore {
         if self.unreadable {
             return Err(io::Error::other(UNREADABLE));
         }
-        write_atomic(path, serialise(&self.rules).as_bytes())
+        let text = serialise(&self.rules);
+        // `load` reads a file over the limit as unreadable, so one is never written.
+        if text.len() > MAX_FILE_BYTES {
+            return Err(io::Error::other("the site permissions file would be too large to read back, so it was not changed"));
+        }
+        write_atomic(path, text.as_bytes())
     }
 }
 
-fn parse(text: &str) -> Rules {
+pub(crate) fn parse(text: &str) -> Rules {
     let mut rules = Rules::new();
     let mut count = 0;
     for line in text.lines() {
@@ -324,7 +329,7 @@ fn parse(text: &str) -> Rules {
     rules
 }
 
-fn serialise(rules: &Rules) -> String {
+pub(crate) fn serialise(rules: &Rules) -> String {
     let mut text = String::from(HEADER);
     for (origin, site) in rules {
         for (permission, decision) in site {

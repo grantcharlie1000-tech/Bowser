@@ -58,7 +58,7 @@ pub struct WebAppEvents {
 impl WebAppEvents {
     /// Gate only UI deliveries and newly requested download plans. Existing download tracking and
     /// all permission/navigation/new-window security decisions continue to run after retirement.
-    fn with_lease(mut self, lease: Lease) -> Self {
+    pub(crate) fn with_lease(mut self, lease: Lease) -> Self {
         if let Some(callback) = self.title_changed.take() {
             let live = lease.clone();
             self.title_changed = Some(Rc::new(move |id, title| { if live.is_live() { callback(id, title); } }));

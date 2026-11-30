@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc edf196a744b9bc8a1e68e63eeb1c7871e0e7aaab72e6c705b8eeb470f316fb3e # shrinks to host = "a.com", path = "0"
+cc f37dbd739f4ce8559d65a03b6c2b9b024a4fd821ad9cce26dd083646d7a7f1d2 # shrinks to host = "a.com", path = "("
+cc f41151fd1e41e584d6446078c85dc477f4f4bb6fa71f97024532d83fd3abda58 # shrinks to host = "static.klaviyo.com", path = "a/a.js"
