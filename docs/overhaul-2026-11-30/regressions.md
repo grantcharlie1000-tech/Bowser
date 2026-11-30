@@ -75,3 +75,70 @@ A historical replay exercised 256 pairs of consecutive microsecond IDs starting 
 | `7c84ed35a` | UI: left rail view, tab overflow scrolling, drag/IME/favicon/theme fixes from audit | [regressions-protocol](../../ui/test/regressions-protocol.mjs), [regressions-tabs](../../ui/test/regressions-tabs.mjs) |
 | `19c5ed801` | Harden HTML chrome bridge: CSP self-test, deferred menus, rate limits, source checks, limits | [regressions-protocol](../../ui/test/regressions-protocol.mjs) |
 | `c03dc2683` | Fix tabs/fav version key rejected by TS parser; add Rust-JS contract test | [regressions-protocol](../../ui/test/regressions-protocol.mjs) |
+
+## Outstanding history audit
+
+A case-insensitive search for the words *fix*, *fixes*, *fixed*, *regression* or *repair* in commit subjects found 86 candidates. Of these, 60 have no reference in the new suites. They are listed below so the gap can be checked. This search includes release pins, test repairs and documentation. Other subjects can contain bug fixes too. Deciding whether every change needs a product property requires review of its patch.
+
+| Candidate | Original subject |
+| --- | --- |
+| `46b0f8c6c` | Fix sign-up autofill: one filler, dates of birth and split phones |
+| `5f10811de` | Redesign the start page and fix the settings dropdown |
+| `7c4d89528` | Blank new tabs by default; welcome fixes from the real first-boot runs |
+| `a08fa7ea2` | Fix what the real Windows runs found |
+| `8791f5d8e` | Welcome: plain background, simple default step; first-run fix; first-boot recorder |
+| `b477a69f3` | Rebuild ui/dist for the merged fixes |
+| `eeec03108` | Fix the toolbar customiser: accept the tbar command family |
+| `0f02eb95f` | Fix release publisher pagination and tag matching |
+| `0d0abbd24` | Fix Windows CI: guard term in icon map, child_rect test expectation |
+| `7e7a2c166` | Stop OCR stalling every image on the UI thread; fix a startup crash |
+| `b7f05003d` | Register: the dashboard row, layout and dropdown fixes |
+| `8023ce451` | Fix the QA harness's confirmed findings and gate them |
+| `44ff51460` | Add the UI/UX repair defect register |
+| `a0f2444be` | fix: preserve saved split panes at the session cap |
+| `4a697afd5` | Adapt persistence regression tests to production flush API |
+| `df8c609fe` | Fix currency symbols after UTF-8 transfer |
+| `e54bc8382` | Fix frameless chrome and place the side panel opposite vertical tabs (#101) |
+| `866ccc7a1` | Pin verified Bowser v0.0.23 fullscreen fix |
+| `09e23d5ed` | Fix pinned windows-rs namespace in test-only Reload probe |
+| `b6369b009` | Fix page-tools capture at zoom, menu mojibake, private zoom and IP sites |
+| `8ed883e35` | Fix the notes panel use-after-free and window-follow bugs |
+| `c173036be` | Measure retained NewTab bookmark bar with fixed owned-input baseline |
+| `df86bc49b` | Compare immutable sidebar lifecycle binaries with fixed matched resource pairs |
+| `ce7d73e4b` | test(benchmarks): resume fixed sidebar resource baseline through verified native route |
+| `9ebaf522d` | fix(benchmarks): retain zero single and duplicate sidebar acknowledgements as arrays |
+| `da9f2d9cb` | fix(benchmarks): seed visible sidebar apps and confirm initial activation |
+| `057c04c57` | fix(benchmarks): preserve shared measurement exports and reuse pinned sidebar build |
+| `d7a61e9f7` | Observe owned GUI-thread focus at fixed input boundaries without changing input |
+| `60d4ded24` | Predeclare one fixed failure-inclusive interaction replication using frozen binaries |
+| `9862f716c` | Trace fixed-label interaction ordering in matched diagnostic controls |
+| `1c002797b` | test: measure all fixed alternating ranking pairs at unchanged 3x budget |
+| `f19c55cd9` | Isolate fixed keyboard diagnostics and make failed native cleanup fail closed |
+| `75d485d55` | Fix Windows disposition binding boolean without changing retention authority |
+| `57d458b0b` | fix(store): omit verified Chrome metadata before immutable staging |
+| `7b243c746` | Repair release blockers and gate exact native Windows candidate |
+| `848af5cd6` | Fix settings read-order bugs, stale page after Ctrl+F11, URL cap and Reset scope |
+| `a439e3511` | Keep Appearance at ten core rows and fix a theme spacing token after merging T8 and T11 |
+| `dcae81394` | Address bar thread: tests, docs, screenshots, built UI, clippy fixes |
+| `25eed5dd8` | fix(chrome): keep tabs visible while HTML strip loads |
+| `152937a67` | Pin the stable release to the split-tab navigation fix. |
+| `3907739f2` | fix(flyout): rail press defers to the rail click; hover-then-click confirms |
+| `d8c7ef5e3` | fix(omnibox): anti-aliased dropdown bottom corners (region inside the curve plus a coverage fringe window); tests |
+| `da624b9d9` | fix(settings): Save button works (it sat outside the form), shows a saved message; stacked layout no longer pushes the footer off the window |
+| `a74c7c0dc` | fix(passwords): plain-language copy, clearly disabled row buttons, hint when nothing is selected |
+| `1ed40fef4` | fix(tokens): --bw-window-opaque really is opaque (V4 root cause) |
+| `259e00d6d` | fix(menus): hover card without tooltip flash or stray bullet, drill-in keeps width and footer on root, distinct mute-site / close-others glyphs, tab menu opens below the tab (V29 V30 V36) |
+| `551cab206` | fix(history): favicon images from the snapshot's favs map, letter tile fallback (V24) |
+| `8141589b9` | fix(workspaces): new workspaces take the next unused icon and colour |
+| `cdf6ade3e` | ui: rebuild dist after tab strip, panels and suggest fixes |
+| `e5965675a` | fix(chrome): load HTML chrome visible at 1px so it becomes ready promptly |
+| `87f8ad7b3` | ui: rebuild dist after merging the shortcut fixes |
+| `6bc507837` | Fix Ctrl+Shift+V paste leak, route Ctrl+Shift+Delete from omnibox, bind Ctrl+H to History; document shortcuts |
+| `8497d3590` | Drive toolbar back/forward from real WebView2 history; fix PiP eligibility borrow panic |
+| `15c077e3d` | Fix HTML chrome vertical sidebar and panels |
+| `a07f23d00` | HTML rail host; audit fixes: display-text cap, state broadcast, send-failure fallback, startup edit handoff, stale-dist guard, borrow safety, serializer fixtures |
+| `9c7eaab9f` | Start HTML chrome right after first paint instead of after a fixed 1s delay |
+| `6dd6a8336` | Fix snapped/maximized window layout and collapsed tab group close target |
+| `f02053343` | Remove liquid glass rim, compact tab groups, fix tab strip layout tests |
+| `7233fd077` | Fix blank tab backdrop and maximized corners |
+| `c9cce73d9` | Fix RefCell panic when submitting the benchmark startup URL |

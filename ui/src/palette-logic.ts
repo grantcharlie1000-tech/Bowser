@@ -80,7 +80,6 @@ export const MAX_PALETTE_WORDS = 64;
 export const MAX_QUERY = 256;
 /** Rows shown for a typed query unless the setting says otherwise (src/commands/store.rs DEFAULT_RESULTS). */
 export const MAX_RESULTS = 12;
-export const MIN_LIMIT = 3;
 export const MAX_LIMIT = 30;
 /** Rows per type for an empty query (commands::palette::empty_limit). */
 export const EMPTY_QUERY_LIMIT: Readonly<Record<ResultType, number>> = {

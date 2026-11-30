@@ -62,6 +62,15 @@ function Get-Group([int] $RootPid, [string] $ProfileDir) {
     @($all | Where-Object { $ids.Contains([int]$_.ProcessId) })
 }
 
+function Remove-RunProfile([string] $ProfileDir) {
+    $root = [IO.Path]::GetFullPath($work)
+    foreach ($path in $ProfileDir, "$ProfileDir.appdata", "$ProfileDir-appdata") {
+        $full = [IO.Path]::GetFullPath($path)
+        if ([IO.Path]::GetDirectoryName($full) -ne $root) { throw "Unexpected profile path $full" }
+        if (Test-Path -LiteralPath $full) { Remove-Item -LiteralPath $full -Recurse -Force }
+    }
+}
+
 function Invoke-Launch([string] $Label, [string] $ProfileDir, [string] $LogPath) {
     New-Item -ItemType Directory -Force "$ProfileDir.appdata" | Out-Null
     $args_ = @('--benchmark-log', "`"$LogPath`"", '--benchmark-user-data-dir', "`"$ProfileDir`"", '--data-dir', "`"$ProfileDir-appdata`"")
@@ -111,10 +120,12 @@ for ($i = 0; $i -lt $Pairs; $i++) {
             $rows | Export-Csv -LiteralPath (Join-Path $out 'paired-startup.csv') -NoTypeInformation
             if (!$row.clean_exit) { throw "Process group still alive. Stopped after $kind $label $i. Results saved in $out." }
             Write-Host ("pair {0} {1} {2}: visible {3} ms, html_chrome_shown {4} ms, clean {5}" -f $i, $kind, $label, $row.outer_visible_ms, $row.html_chrome_shown_ms, $row.clean_exit)
+            if ($kind -eq 'fresh') { Remove-RunProfile $profile }
 
         }
     }
 }
+foreach ($label in $exes.Keys) { Remove-RunProfile (Join-Path $work "warm-$label") }
 $csv = Join-Path $out 'paired-startup.csv'
 $rows | Export-Csv -LiteralPath $csv -NoTypeInformation
 

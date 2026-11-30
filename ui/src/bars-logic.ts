@@ -6,10 +6,8 @@
 import { ICON_NAMES } from './icons.gen';
 
 export type BarId = 'address' | 'tabs' | 'panel';
-export const BAR_IDS: readonly BarId[] = ['address', 'tabs', 'panel'];
 /** The settings.txt key of each bar's list. */
 export const BAR_KEYS: Readonly<Record<BarId, string>> = { address: 'toolbar_buttons', tabs: 'toolbar_tabs', panel: 'toolbar_panel' };
-export const BAR_TITLES: Readonly<Record<BarId, string>> = { address: 'Address bar', tabs: 'Tab bar', panel: 'Panel bar' };
 
 export const ADDRESS_ITEMS = ['back', 'forward', 'reload', 'site-info', 'split', 'reader', 'bookmark', 'newtab', 'downloads', 'extensions'] as const;
 /** Downloads is not in it: on the list it is pinned (always shown); off it, it shows while a download needs it. */

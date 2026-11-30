@@ -83,8 +83,6 @@ export function setFields(key: PageToolsKey, value: boolean | number | string): 
   return { a: 'ptset', text: `${key}=${text}` };
 }
 
-/** "1.6" for 16: the line height as a person reads it. */
-export const lineText = (tenths: number): string => (tenths / 10).toFixed(1);
 
 const S = (id: string, label: string, description: string, keywords: string): RowSpec => ({ id, section: 'pagetools', label, description, keywords });
 

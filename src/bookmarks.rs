@@ -926,8 +926,7 @@ impl BookmarkStore {
         for &id in folders.keys() {
             if done.contains(&id) { continue; }
             let mut parent = Some(id);
-            loop {
-                let Some(at) = parent else { break };
+            while let Some(at) = parent {
                 if done.contains(&at) { break; }
                 let Some(&next) = folders.get(&at) else { break };
                 if let Some(&start) = positions.get(&at) {

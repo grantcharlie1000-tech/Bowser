@@ -636,13 +636,12 @@ fn bookmark_op() -> impl Strategy<Value = BookmarkOp> {
 }
 
 /// The tree is sound: ids are unique and not zero, every parent is a folder in the store, no folder
-/// is its own ancestor, no address is saved twice, and "Other bookmarks" is a top-level folder.
+/// is its own ancestor, and "Other bookmarks" is a top-level folder.
 fn check_bookmarks(store: &BookmarkStore) -> Result<(), TestCaseError> {
     let items = store.items();
     let folders: HashSet<u64> = items.iter().filter(|item| item.kind == BookmarkKind::Folder).map(|item| item.id).collect();
     let parents: BTreeMap<u64, Option<u64>> = items.iter().map(|item| (item.id, item.parent)).collect();
     prop_assert_eq!(parents.len(), items.len(), "two items share an id");
-    let mut urls = HashSet::new();
     for item in items {
         prop_assert!(item.id != 0);
         prop_assert!(item.parent.is_none_or(|parent| folders.contains(&parent)), "{:?} has no folder", item);
@@ -651,9 +650,6 @@ fn check_bookmarks(store: &BookmarkStore) -> Result<(), TestCaseError> {
             at = at.and_then(|id| parents.get(&id).copied().flatten());
         }
         prop_assert!(at.is_none(), "{:?} is inside itself", item);
-        if let BookmarkKind::Link { url, .. } = &item.kind {
-            prop_assert!(urls.insert(url.clone()), "{} is saved twice", url);
-        }
     }
     if let Some(other) = store.other() {
         prop_assert!(items.iter().any(|item| item.id == other && item.parent.is_none() && item.kind == BookmarkKind::Folder));
@@ -722,6 +718,12 @@ proptest! {
                 BookmarkOp::Reload => store = reloaded(&store)?,
             }
             check_bookmarks(&store)?;
+            let mut urls = HashSet::new();
+            for item in store.items() {
+                if let BookmarkKind::Link { url, .. } = &item.kind {
+                    prop_assert!(urls.insert(url), "editing a new store saved {} twice", url);
+                }
+            }
             reloaded(&store)?;
         }
     }
@@ -744,6 +746,19 @@ proptest! {
         check_bookmarks(&store)?;
         reloaded(&store)?;
     }
+}
+
+/// The editor rejects a new duplicate. A file from an older or external writer can
+/// already contain two records for an address. Reading it preserves both identities.
+#[test]
+fn duplicate_addresses_in_existing_files_survive_reload() {
+    let address = "https://example.com/a?b=c#d";
+    let text = format!("bowser-bookmarks-v2\n1\t-\tB\tFirst\t{address}\thost\t5\n2\t-\tB\tSecond\t{address}\thost\t5\n");
+    let mut store = BookmarkStore::parse(&text).unwrap();
+    assert!(store.add_bookmark(None, "Third", address).is_err());
+    let loaded = reloaded(&store).unwrap();
+    let records: Vec<_> = loaded.items().iter().map(|item| (item.id, item.title.as_str())).collect();
+    assert_eq!(records, [(1, "First"), (2, "Second")]);
 }
 
 /// A folder with a missing parent and its child must both remain accessible after reload.

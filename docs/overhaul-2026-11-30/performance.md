@@ -1,5 +1,25 @@
 # CPU and launch measurements
 
+## Measured CPU results
+
+Ten complete alternating pairs ran on the baseline machine. All 38 workload names and all reported work counts matched across the 20 runs. The candidate benchmark executable was built from the Rust integration at `7580390d`. Later changes spell one bookmark traversal as a while-let loop, refine tests, and remove unused private UI exports. These numbers describe the identified binaries. The original product comparison uses the baseline production sources with the same test harness. The embedded browser and renderer were outside these timers.
+
+[All 38 workloads](cpu-summary.csv) ? [20 process logs and executable hashes](cpu-raw.zip)
+
+| Workload | Original | Candidate | Paired speedup |
+| --- | ---: | ---: | ---: |
+| One request, built-in rules | 11.68 ?s | 1.97 ?s | 6.09? |
+| One request, large ruleset | 105.66 ?s | 2.13 ?s | 50.35? |
+| Obtain a shared built-in pattern list? | 177.31 ?s | 0.23 ?s | 754.73? |
+| Build a first-party-filtered pattern list | 178.95 ?s | 162.79 ?s | 1.11? |
+| Build the built-in blocker | 1,081.22 ?s | 1,109.01 ?s | 0.98? |
+| History search, common word | 1,970.56 ?s | 772.26 ?s | 2.52? |
+| Rebuild history suggestions | 13,496.30 ?s | 13,926.20 ?s | 0.95? |
+| Reload an unchanged bookmark file | 8,660.20 ?s | 952.82 ?s | 9.03? |
+| Bookmark search, common word | 1,072.73 ?s | 1,121.59 ?s | 0.94? |
+
+? On pages with no first-party exclusions, the new operation returns a reference to a ready list. Sending and applying that list in WebView2 take additional time. The large synthetic list shows a 77,113? ratio for this individual lookup. No whole-browser multiplier follows from it. A ratio below one records a measured loss. Sampling variability is visible in the raw logs.
+
 ## Reproduce the CPU comparison
 
 1. Create separate checkouts for this PR and `baeff4b56`. The latter adds test support and the benchmark to original revision `8bd7362f6`. Its production sources match the original. Copy the PR version of `src/perf_bench.rs` to the baseline checkout. The same benchmark file runs in both.

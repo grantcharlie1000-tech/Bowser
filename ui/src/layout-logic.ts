@@ -36,7 +36,6 @@ export const LAYOUT_HINTS: Readonly<Record<TabLayout, string>> = {
 
 export const TAB_BAR_EDGES = ['top', 'left', 'right', 'bottom'] as const;
 export type TabBarEdge = typeof TAB_BAR_EDGES[number];
-export const TAB_BAR_EDGE_LABELS: Readonly<Record<TabBarEdge, string>> = { top: 'Top', left: 'Left', right: 'Right', bottom: 'Bottom' };
 export const BAR_POSITIONS = ['top', 'bottom'] as const;
 export type BarPosition = typeof BAR_POSITIONS[number];
 export const SIDE_PANEL_POSITIONS = ['left', 'right'] as const;
@@ -228,14 +227,6 @@ export const PRESETS = ['simple', 'classic', 'vertical-left', 'vertical-right', 
 export type Preset = typeof PRESETS[number];
 export const PRESET_LABELS: Readonly<Record<Preset | 'saved', string>> = {
   simple: 'Simple', classic: 'Classic', 'vertical-left': 'Vertical left', 'vertical-right': 'Vertical right', bottom: 'Bottom', saved: 'Saved',
-};
-export const PRESET_HINTS: Readonly<Record<Preset | 'saved', string>> = {
-  simple: 'One row, no overlay: the quietest chrome.',
-  classic: 'Tabs above the address bar.',
-  'vertical-left': 'Tabs on the left, panels on the right.',
-  'vertical-right': 'Tabs on the right, panels on the left.',
-  bottom: 'Tabs and the address bar along the bottom edge.',
-  saved: 'Your own arrangement, kept up to date.',
 };
 
 /** The settings a preset chooses (Rust's `Preset::config`). */

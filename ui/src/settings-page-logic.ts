@@ -5,7 +5,7 @@ import { ADDRESS_ROWS } from './address-settings-logic';
 import { PAGE_TOOLS_CORE, PAGE_TOOLS_ROWS } from './page-tools-logic';
 import { cardSpecs, parseTabOptions, tabOptionRows, type TabOptionValues } from './tab-options-logic';
 import { THEME_ROWS, parseThemeOptions, type ThemeOptionValues } from './theme-options-logic';
-import { ADDRESS_ITEMS, DEFAULT_ADDRESS, itemsOf, validItems } from './bars-logic';
+import { itemsOf, validItems } from './bars-logic';
 import { FEED_ROWS, REFRESH_CHOICES } from './feeds-settings-logic';
 
 export { SETTINGS_SECTIONS, type SettingsSection };
@@ -36,9 +36,6 @@ export function allowFits(list: readonly string[]): boolean {
 
 export const THEME_MODES = ['helium', 'system'] as const;
 export type ThemeMode = typeof THEME_MODES[number];
-export const TOOLBAR_BUTTONS = ADDRESS_ITEMS;
-export type ToolbarButton = typeof TOOLBAR_BUTTONS[number];
-export const DEFAULT_TOOLBAR_BUTTONS = DEFAULT_ADDRESS.join(',');
 export const AUTO_HIDE_BARS = ['tabs', 'address', 'bookmarks', 'panel'] as const;
 export type AutoHideBar = typeof AUTO_HIDE_BARS[number];
 export const AUTO_HIDE_BAR_LABELS: Readonly<Record<AutoHideBar, string>> = {
@@ -47,7 +44,6 @@ export const AUTO_HIDE_BAR_LABELS: Readonly<Record<AutoHideBar, string>> = {
   bookmarks: 'Bookmarks bar',
   panel: 'Panel',
 };
-export const DEFAULT_AUTO_HIDE_BARS = 'tabs,address,bookmarks';
 export function autoHideBarsList(text: string): AutoHideBar[] {
   return text === '' ? [] : (text.split(',') as AutoHideBar[]);
 }
@@ -80,9 +76,6 @@ export const MAX_UI_FONT = 64;
 const ACCENT_RE = /^#[0-9a-f]{6}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
-export function toolbarButtonsList(text: string): string[] {
-  return text === '' ? [] : text.split(',');
-}
 
 function isToolbarButtonsText(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -640,7 +633,6 @@ export interface AreaSpec {
   readonly groups: readonly GroupSpec[];
 }
 
-const sectionSpec = (key: SettingsSection): SectionSpec => SECTIONS.find((spec) => spec.key === key)!;
 const group = (key: string, title: string, section: SettingsSection, rows: readonly string[]): GroupSpec => ({ key, title, section, rows });
 
 export const AREAS: readonly AreaSpec[] = [
@@ -716,9 +708,6 @@ export function areaOf(section: SettingsSection): AreaSpec {
   return AREAS.find((area) => area.parts.includes(section)) ?? AREAS[0]!;
 }
 
-export function partTitle(section: SettingsSection): string {
-  return sectionSpec(section).title;
-}
 
 export interface Placement { readonly area: AreaSpec; readonly group: GroupSpec }
 const LISTED = new Map<string, Placement>();
@@ -737,7 +726,6 @@ export function anchorGroup(section: SettingsSection): GroupSpec | null {
 
 export const MORE_LABEL = 'More';
 export const LATER_TITLE = 'Inactive';
-export const LATER_LEAD = '';
 export const LATER_LABEL = 'Show';
 
 export function moreCountText(count: number): string {
@@ -792,7 +780,6 @@ export function rowTier(row: RowSpec): RowTier {
 export const RESTART_NOTE = 'Applies after restart';
 export const RELOAD_NOTE = 'Applies to pages as they load. Reload an open page to apply it there.';
 export const NOT_YET_NOTE = 'Has no effect yet. Bowser keeps your choice for when it does.';
-export const NOT_YET_GROUP_NOTE = 'These have no effect yet. Bowser keeps your choices for when they do.';
 
 const OLDER_TAB_ROWS: readonly RowSpec[] = [
   { id: 'ctrlTabMru', section: 'tabs', label: 'Ctrl+Tab', aria: 'Cycle tabs most recently used first with Ctrl+Tab', description: '', keywords: 'ctrl tab cycle cycling most recently used mru switch order Cycle tabs most-recently-used first with Ctrl+Tab Ctrl+Tab steps through tabs in the order you last used them. Off, it follows the tab order.' },
@@ -975,7 +962,6 @@ export const SIMPLE_GROUPS: readonly SimpleGroupSpec[] = [
 export const SIMPLE_MOVED: readonly string[] = SIMPLE_GROUPS.flatMap((spec) => spec.rows);
 
 export const SIMPLE_TITLE = 'Settings';
-export const SIMPLE_LEAD = '';
 export const SIMPLE_ALL_LABEL = 'All settings';
 
 export function simpleThemeChoice(schedule: string, look: string): 'light' | 'dark' | 'system' | null {

@@ -15,6 +15,8 @@ Run `cargo test --locked --lib invariants::` for persistence and `cargo test --l
 
 ## Reproducible inputs
 
-- An orphaned bookmark folder with ID 2 points to absent ID 9. Link 3 points to folder 2. The integrated parser puts folder 2 at the root, retains link 3 inside it, and reads the same tree back after serialization. Run `cargo test --lib orphaned_folders_keep_their_bookmarks`.
-- A bookmark URL ends in 1,000 copies of ?. Its input fits the byte limit but URL normalization expands its stored form past 2,048 bytes. Adding it now returns an error before it can be saved and lost on reload. Run `cargo test --lib a_bookmark_address_that_is_saved_is_loaded_again`.
+- An orphaned bookmark folder with ID 2 points to absent ID 9. Link 3 points to folder 2. Against the original release library, the first parse retained two records and a second parse retained one. The integrated parser puts folder 2 at the root, retains link 3 inside it, and reads the same tree back after serialization. Run `cargo test --lib orphaned_folders_keep_their_bookmarks`.
+- A bookmark URL ends in 1,000 copies of ?. Its input fits the byte limit but URL normalization expands its stored form past 2,048 bytes. Against the original release library, the add succeeded and the one stored bookmark disappeared on reload. Adding it now returns an error before it can be saved and lost on reload. Run `cargo test --lib a_bookmark_address_that_is_saved_is_loaded_again`.
 - A command palette row has an empty label and a one-space detail. The original renderer produces a blank label. The integrated renderer displays **Untitled**. Run `node --test test/regressions-menus.mjs` from `ui` after `npm ci`.
+
+A generated two-row file disproved global bookmark URL uniqueness. Distinct IDs 1 and 2 can hold the same address. The editor prevents a third copy, while the loader preserves both original titles and IDs. The minimized seed and a fixed-input replay are committed. Run `cargo test --lib duplicate_addresses_in_existing_files_survive_reload`.

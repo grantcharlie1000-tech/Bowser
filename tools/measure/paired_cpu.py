@@ -25,6 +25,7 @@ def main():
     (args.output / "sha256.txt").write_text("\n".join(hashes) + "\n", encoding="utf-8")
     samples = {}
     expected = None
+    expected_work = None
     for pair in range(args.pairs):
         order = list(paths) if pair % 2 == 0 else list(reversed(paths))
         for label in order:
@@ -36,6 +37,11 @@ def main():
             log.write_bytes(result.stdout)
             result.check_returncode()
             output = result.stdout.decode("utf-8")
+            work = re.findall(r"INFO\t([^\r\n]+)", output)
+            if expected_work is None:
+                expected_work = work
+            if not work or work != expected_work:
+                raise RuntimeError(f"Workload result counts changed in {log}")
             rows = PERF.findall(output)
             values = {name: float(value) for name, value in rows}
             if not values or len(rows) != len(values) or "1 passed; 0 failed" not in output:
@@ -46,13 +52,13 @@ def main():
                 raise RuntimeError(f"Workload names changed in {log}")
             samples[pair, label] = values
     with (args.output / "summary.csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
+        writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["operation", "pairs", "baseline_median_ns", "candidate_median_ns", "median_paired_speedup"])
         for name in expected:
             before = [samples[i, "baseline"][name] for i in range(args.pairs)]
             after = [samples[i, "candidate"][name] for i in range(args.pairs)]
             speedup = statistics.median(a / b for a, b in zip(before, after))
-            writer.writerow([name, len(before), statistics.median(before), statistics.median(after), round(speedup, 4)])
+            writer.writerow([name, len(before), round(statistics.median(before), 3), round(statistics.median(after), 3), round(speedup, 4)])
 
 
 if __name__ == "__main__":
