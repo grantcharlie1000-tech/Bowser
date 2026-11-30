@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     fs, io,
     path::Path,
+    sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -173,7 +174,7 @@ impl BookmarkStore {
                     .map_err(|_| invalid_data("bookmarks are not UTF-8"))?;
                 // A file that does not parse is an error, never an empty tree: every writer saves what
                 // it loaded, so `Ok(empty)` here would replace the user's bookmarks on the next edit.
-                let mut store = Self::parse(&text)?;
+                let mut store = Self::parse_remembered(text)?;
                 // Once per profile: imported "Bookmarks bar" / "Other bookmarks" folders become the
                 // bar itself and the "Other bookmarks" folder. Saved at once, so it never runs again.
                 if !store.tidied && !store.items.is_empty() {
@@ -225,6 +226,19 @@ impl BookmarkStore {
             }
             Err(e) => Err(e),
         }
+    }
+    /// [`Self::parse`], kept for the file text last parsed. A panel, the bar and the start page each
+    /// load the tree again for what they show, and most of a parse is checking every address. The
+    /// tree depends on the text alone, so the same text gives a copy of the same tree.
+    fn parse_remembered(text: String) -> io::Result<Self> {
+        static LAST: Mutex<Option<(String, BookmarkStore)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, store)) = last.as_ref().filter(|(parsed, _)| *parsed == text) {
+            return Ok(store.clone());
+        }
+        let store = Self::parse(&text)?;
+        *last = Some((text, store.clone()));
+        Ok(store)
     }
     pub fn save(&self, profile_dir: &Path) -> io::Result<()> {
         atomic_write(
@@ -610,19 +624,25 @@ impl BookmarkStore {
     }
     pub fn search(&self, query: &str) -> Vec<BookmarkMatch> {
         let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        // The first item of each id, built when the first match needs its folder names.
+        let mut by_id: Option<HashMap<u64, &Bookmark>> = None;
         self.items
             .iter()
             .filter(|item| {
-                if q.is_empty() {
-                    return false;
-                }
-                item.title.to_lowercase().contains(&q)
-                    || match &item.kind {
-                        BookmarkKind::Link { url, .. } => url.to_lowercase().contains(&q),
-                        _ => false,
-                    }
+                crate::omnibox::lowercase_contains(&item.title, &q)
+                    || matches!(&item.kind, BookmarkKind::Link { url, .. } if crate::omnibox::lowercase_contains(url, &q))
             })
             .map(|bookmark| {
+                let by_id = by_id.get_or_insert_with(|| {
+                    let mut by_id = HashMap::new();
+                    for item in &self.items {
+                        by_id.entry(item.id).or_insert(item);
+                    }
+                    by_id
+                });
                 let mut path = Vec::new();
                 let mut parent = bookmark.parent;
                 while let Some(id) = parent {
@@ -630,7 +650,7 @@ impl BookmarkStore {
                     if path.len() >= self.items.len() {
                         break;
                     }
-                    if let Some(folder) = self.items.iter().find(|i| i.id == id) {
+                    if let Some(folder) = by_id.get(&id) {
                         path.push(folder.title.clone());
                         parent = folder.parent
                     } else {
@@ -1103,6 +1123,85 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search before it looked folders up by id: every text is lowercased, and each folder of
+    /// each match is found by a scan of the list.
+    fn search_by_scan(store: &BookmarkStore, query: &str) -> Vec<BookmarkMatch> {
+        let q = query.trim().to_lowercase();
+        store
+            .items
+            .iter()
+            .filter(|item| {
+                if q.is_empty() {
+                    return false;
+                }
+                item.title.to_lowercase().contains(&q)
+                    || match &item.kind {
+                        BookmarkKind::Link { url, .. } => url.to_lowercase().contains(&q),
+                        _ => false,
+                    }
+            })
+            .map(|bookmark| {
+                let mut path = Vec::new();
+                let mut parent = bookmark.parent;
+                while let Some(id) = parent {
+                    if path.len() >= store.items.len() {
+                        break;
+                    }
+                    if let Some(folder) = store.items.iter().find(|i| i.id == id) {
+                        path.push(folder.title.clone());
+                        parent = folder.parent
+                    } else {
+                        break;
+                    }
+                }
+                path.reverse();
+                BookmarkMatch { bookmark: bookmark.clone(), folder_path: path }
+            })
+            .collect()
+    }
+
+    proptest::proptest! {
+        /// Ids and parents come from a small range, so the lists hold what a damaged file can:
+        /// an id used twice, a parent that is missing, a parent that is a link, and cycles.
+        #[test]
+        fn search_finds_what_the_scanning_search_found(
+            rows in proptest::collection::vec((0u64..8, proptest::option::of(0u64..8), "[a-cA-C \u{212A}\u{130}\u{e9}]{0,6}", proptest::option::of("[a-cA-C/.]{0,6}")), 0..16),
+            query in "[a-cA-C/. \u{212A}\u{130}\u{e9}kK]{0,3}",
+        ) {
+            let items = rows
+                .into_iter()
+                .map(|(id, parent, title, url)| Bookmark {
+                    id,
+                    parent,
+                    title,
+                    kind: url.map_or(BookmarkKind::Folder, |url| BookmarkKind::Link { url, favicon_host: String::new(), created: 0 }),
+                })
+                .collect();
+            let store = BookmarkStore { items, ..Default::default() };
+            proptest::prop_assert_eq!(store.search(&query), search_by_scan(&store, &query));
+        }
+    }
+
+    #[test]
+    fn a_load_never_gives_the_tree_of_an_earlier_file_text() {
+        let dir = std::env::temp_dir().join(format!("bowser-bookmarks-remembered-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut store = BookmarkStore::new();
+        store.add_bookmark(None, "One", "https://one.test/").unwrap();
+        store.save(&dir).unwrap();
+        let first = BookmarkStore::load(&dir).unwrap();
+        assert_eq!(BookmarkStore::load(&dir).unwrap(), first, "the remembered tree is the parsed one");
+        // The same length, written at once: only the text tells the two files apart.
+        let file = dir.join("bookmarks-v2.txt");
+        fs::write(&file, fs::read_to_string(&file).unwrap().replace("One", "Two")).unwrap();
+        assert_eq!(BookmarkStore::load(&dir).unwrap().items()[0].title, "Two");
+        fs::write(&file, "not a bookmark file").unwrap();
+        assert!(BookmarkStore::load(&dir).is_err(), "a file that does not parse is still an error");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn nested_search_delete_and_cycle() {
         let mut s = BookmarkStore::new();

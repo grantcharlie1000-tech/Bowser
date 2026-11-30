@@ -42,14 +42,16 @@ fn covers(broad: &[Token], narrow: &[Token], budget: &mut usize) -> Option<bool>
     let work = broad.len().checked_add(1)?.checked_mul(narrow.len().checked_add(1)?)?;
     if work > *budget { return None; }
     *budget -= work;
+    // Two rows, swapped for each broad token: a list of filters asks for many proofs.
     let mut previous = vec![false; narrow.len() + 1];
+    let mut next = previous.clone();
     previous[0] = true;
     for &token in broad {
-        let mut next = vec![false; narrow.len() + 1];
         if token == Token::Star {
             next[0] = previous[0];
             for index in 1..next.len() { next[index] = previous[index] || next[index - 1]; }
         } else {
+            next[0] = false;
             for index in 1..next.len() {
                 let aligned = match (token, narrow[index - 1]) {
                     (Token::One, Token::One | Token::Literal(_)) => true,
@@ -59,7 +61,7 @@ fn covers(broad: &[Token], narrow: &[Token], budget: &mut usize) -> Option<bool>
                 next[index] = previous[index - 1] && aligned;
             }
         }
-        previous = next;
+        std::mem::swap(&mut previous, &mut next);
     }
     previous.last().copied()
 }
@@ -108,6 +110,39 @@ mod tests {
     use super::*;
 
     fn list(patterns: &[&str]) -> Vec<String> { patterns.iter().map(|s| (*s).to_owned()).collect() }
+
+    /// The proof before it kept its two rows: a new row for each broad token.
+    fn covers_with_a_row_each(broad: &[Token], narrow: &[Token]) -> bool {
+        let mut previous = vec![false; narrow.len() + 1];
+        previous[0] = true;
+        for &token in broad {
+            let mut next = vec![false; narrow.len() + 1];
+            if token == Token::Star {
+                next[0] = previous[0];
+                for index in 1..next.len() { next[index] = previous[index] || next[index - 1]; }
+            } else {
+                for index in 1..next.len() {
+                    let aligned = match (token, narrow[index - 1]) {
+                        (Token::One, Token::One | Token::Literal(_)) => true,
+                        (Token::Literal(a), Token::Literal(b)) => a == b,
+                        _ => false,
+                    };
+                    next[index] = previous[index - 1] && aligned;
+                }
+            }
+            previous = next;
+        }
+        previous[narrow.len()]
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn the_proof_with_two_rows_is_the_proof_with_a_row_each(broad in "[ab*?]{0,8}", narrow in "[ab*?]{0,8}") {
+            let (broad, narrow) = (tokens(&broad).unwrap(), tokens(&narrow).unwrap());
+            let mut budget = MAX_PROOF_WORK;
+            proptest::prop_assert_eq!(covers(&broad, &narrow, &mut budget), Some(covers_with_a_row_each(&broad, &narrow)));
+        }
+    }
     fn proof(broad: &str, narrow: &str) -> bool {
         let mut budget = MAX_PROOF_WORK;
         covers(&tokens(broad).unwrap(), &tokens(narrow).unwrap(), &mut budget).unwrap()

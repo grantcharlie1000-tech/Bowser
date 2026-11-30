@@ -408,8 +408,8 @@ fn read(query: &str) -> (State, Vec<HistoryEntry>) {
     if !profile.history_enabled() {
         return (State::Off, Vec::new());
     }
-    match productivity::read_history_strict(&profile.history_file()) {
-        Ok(entries) => (State::On, productivity::search_entries(entries, query, HISTORY_LIMIT)),
+    match productivity::search_history_strict(&profile.history_file(), query, HISTORY_LIMIT) {
+        Ok(entries) => (State::On, entries),
         Err(_) => (State::Error, Vec::new()),
     }
 }

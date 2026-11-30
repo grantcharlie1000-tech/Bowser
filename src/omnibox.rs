@@ -393,8 +393,23 @@ pub fn find_ignore_ascii_case(hay: &str, needle: &str) -> Option<usize> {
     }
     let first = first.to_ascii_lowercase();
     let last = hay.len() - needle.len();
+    // Eight bytes at a time are passed over while none of them can start a match: one search of
+    // history or bookmarks reads every address and title.
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let wanted = ONES * u64::from(first);
+    // A letter is looked for in both cases: its two cases differ in this one bit.
+    let case_bit = if first.is_ascii_lowercase() { ONES * 0x20 } else { 0 };
     let mut at = 0;
     while at <= last {
+        if let Some(word) = hay.get(at..at + 8) {
+            // A byte of `differs` is zero where `hay` holds `first`. The test below is zero when
+            // no byte of `differs` is zero.
+            let differs = (u64::from_le_bytes(word.try_into().expect("eight bytes")) | case_bit) ^ wanted;
+            if differs.wrapping_sub(ONES) & !differs & (ONES * 0x80) == 0 {
+                at += 8;
+                continue;
+            }
+        }
         if hay[at].to_ascii_lowercase() == first && hay[at + 1..at + needle.len()].eq_ignore_ascii_case(rest) {
             return Some(at);
         }
@@ -403,15 +418,24 @@ pub fn find_ignore_ascii_case(hay: &str, needle: &str) -> Option<usize> {
     None
 }
 
+/// `text.to_lowercase().contains(query)` for a `query` that is already lowercase, without the
+/// lowercase copy when `text` is ASCII (every stored address is, and most titles are).
+pub(crate) fn lowercase_contains(text: &str, query: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(query);
+    }
+    // Lowercase ASCII text is ASCII too, so a query with any other character is not in it.
+    query.is_empty() || (query.is_ascii() && find_ignore_ascii_case(text, query).is_some())
+}
+
 /// Relevance of one candidate for `needle` (already stripped of scheme and `www.`), or `None`
 /// when it does not match. Host prefix beats a later host label, which beats a title word, which
 /// beats any other substring.
 pub(crate) fn match_score(url: &str, title: &str, needle: &str) -> Option<u32> {
     let body = match_body(url);
-    let host = host_part(body);
     let url_score = match find_ignore_ascii_case(body, needle) {
         Some(0) => Some(1000),
-        Some(at) if at < host.len() && host.as_bytes()[at - 1] == b'.' => Some(600),
+        Some(at) if at < host_part(body).len() && body.as_bytes()[at - 1] == b'.' => Some(600),
         Some(_) => Some(250),
         None => None,
     };
@@ -558,6 +582,45 @@ pub fn default_suggestion(typed: &str, completion: Option<&Completion>, url: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search before it passed over eight bytes at a time.
+    fn find_ignore_ascii_case_by_byte(hay: &str, needle: &str) -> Option<usize> {
+        let (hay, needle) = (hay.as_bytes(), needle.as_bytes());
+        let (&first, rest) = needle.split_first()?;
+        if needle.len() > hay.len() {
+            return None;
+        }
+        let first = first.to_ascii_lowercase();
+        (0..=hay.len() - needle.len())
+            .find(|&at| hay[at].to_ascii_lowercase() == first && hay[at + 1..at + needle.len()].eq_ignore_ascii_case(rest))
+    }
+
+    proptest::proptest! {
+        /// `@`, the backtick, `[`, `{` and DEL differ from a neighbour only in the case bit, and
+        /// `é` has bytes above 127. Long text has matches after many passed words.
+        #[test]
+        fn find_ignore_ascii_case_finds_what_the_byte_search_found(
+            hay in "[a-cA-C@`\\[{\u{7f}\u{e9} ]{0,40}",
+            needle in "[a-cA-C@`\\[{\u{7f}\u{e9} ]{0,3}",
+            tail in "[xyzXYZ@`]{0,30}",
+        ) {
+            for hay in [hay.clone(), format!("{tail}{hay}"), format!("{tail}{tail}{needle}{hay}")] {
+                proptest::prop_assert_eq!(find_ignore_ascii_case(&hay, &needle), find_ignore_ascii_case_by_byte(&hay, &needle), "{:?}", hay);
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// The Kelvin sign lowercases to an ASCII `k`, the dotted capital I to two characters.
+        #[test]
+        fn lowercase_contains_is_contains_on_the_lowercase_text(
+            text in "[a-cA-CkK/. \u{212A}\u{130}\u{e9}\u{c9}]{0,12}",
+            query in "[a-cA-CkK/. \u{212A}\u{130}\u{e9}\u{c9}]{0,4}",
+        ) {
+            let query = query.to_lowercase();
+            proptest::prop_assert_eq!(lowercase_contains(&text, &query), text.to_lowercase().contains(&query));
+        }
+    }
 
     // --- omnibox suggest ---
     fn src<'a>(url: &'a str, title: &'a str) -> SuggestSource<'a> {

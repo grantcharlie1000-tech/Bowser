@@ -1359,8 +1359,7 @@ fn push_blocked_urls(webview: &ICoreWebView2, patterns: Rc<[String]>, block: &Ta
 
 /// Enables the Network domain once, then installs the blocked-URL list. A failed enable still
 /// sends the list, in case the domain was already on.
-fn enable_network_then_block(webview: &ICoreWebView2, block: &Rc<TabBlockState>, patterns: Vec<String>) {
-    let patterns: Rc<[String]> = patterns.into();
+fn enable_network_then_block(webview: &ICoreWebView2, block: &Rc<TabBlockState>, patterns: Rc<[String]>) {
     if block.network_enabled.get() {
         push_blocked_urls(webview, patterns, block);
         return;
