@@ -381,7 +381,8 @@ impl Browser {
             "hard-reload" => "refresh",
             "stop" => "escape",
             "fill-password" => return self.request_fill(),
-            "privacy-dashboard" | "delete-browsing-data" => return self.privacy_dialog(),
+            "privacy-dashboard" => return self.privacy_dialog(),
+            "delete-browsing-data" => return self.open_settings(Section::Privacy),
             "toggle-blocker" | "cycle-blocking-level" => {
                 return self.change_setting(|s| {
                     use crate::settings::BlockerLevel as Level;

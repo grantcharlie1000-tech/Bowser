@@ -62,6 +62,20 @@ class Pages(http.server.BaseHTTPRequestHandler):
               const node=document.getElementById(location.hash.slice(1));
               if(node) getSelection().selectAllChildren(node);
               </script>"""
+        elif page == "/privacy":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if "?" in self.path:
+                self.send_header("Set-Cookie", "second=RecentCookie; Path=/; Max-Age=3600; SameSite=Lax")
+            body = b"""<script>
+                if (location.search) localStorage.setItem('keep', 'yes');
+                const old = document.cookie.includes('test=BackupCookie');
+                const recent = document.cookie.includes('second=RecentCookie');
+                const saved = localStorage.getItem('keep') === 'yes';
+                document.title = old && recent ? 'Old and recent' :
+                    old && saved ? 'Old only with storage' :
+                    !old && !recent && saved ? 'No cookies with storage' : 'Missing data';
+            </script>"""
         elif page == "/cookie":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -617,6 +631,65 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
+def privacy_test(root, base):
+    def open_privacy(proc):
+        key("ctrl+shift+Delete")
+        window(proc, "Privacy")
+        accessible("Privacy dashboard", "heading")
+        time.sleep(0.6)
+        xdo("mousemove", "580", "512", "click", "--repeat", "9", "5")
+        time.sleep(0.4)
+
+    data = root / "Privacy"
+    dates = data / "WebKit/cookie-dates"
+    history = data / "history.txt"
+    with start("--data-dir", data, base + "/cookie?set") as proc:
+        window(proc, "Cookie stored")
+        until(lambda: dates.is_file() and dates.stat().st_size == 80, "dated cookie")
+        key("ctrl+shift+w")
+    index = bytearray(dates.read_bytes())
+    assert index[:8] == b"BWDATES1"
+    for raw in (b"BackupCookie", b"127.0.0.1", b"test"):
+        assert raw not in index
+    # This fixture represents a cookie unchanged since last week.
+    index[40:48] = (int(time.time()) - 7 * 86400).to_bytes(8, "little")
+    dates.write_bytes(index)
+    with start("--data-dir", data, base + "/privacy?new") as proc:
+        window(proc, "Old and recent")
+        until(lambda: dates.stat().st_size == 120, "old and new cookie times")
+        until(lambda: history.exists() and "/privacy?new" in history.read_text(), "history entry")
+        open_privacy(proc)
+        for name in ("History", "Storage", "Cache"):
+            press_control(name, "toggle button")
+        press_control("Delete cookies from the past day")
+        press_control("Cancel")
+        assert dates.stat().st_size == 120
+        press_control("Delete cookies from the past day")
+        press_control("Confirm: Delete cookies from the past day")
+        until(lambda: dates.stat().st_size == 80, "recent cookie removal")
+        assert dates.read_bytes()[40:] == index[40:]
+        assert "/privacy?new" in history.read_text()
+        key("Escape")
+        window(proc, "Old and recent")
+        visit(base + "/privacy")
+        window(proc, "Old only with storage")
+        open_privacy(proc)
+        press_control("Delete browsing data from", "combo box")
+        key("End", "Return")
+        for name in ("Storage", "Cache"):
+            press_control(name, "toggle button")
+        press_control("Delete history and cookies")
+        press_control("Confirm: Delete history and cookies")
+        until(lambda: dates.stat().st_size == 40, "all cookie dates cleared")
+        until(lambda: not history.exists() or "/privacy?new" not in history.read_text(), "clear history")
+        key("Escape")
+        window(proc, "Old only with storage")
+        key("ctrl+r")
+        window(proc, "No cookies with storage")
+        key("ctrl+shift+w")
+    print("Privacy dashboard cancellation, date ranges, full deletion and storage retention passed", flush=True)
 
 
 def backup_round_trip(home, data, base, env):
@@ -1378,6 +1451,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            privacy_test(Path(temp), url)
             vault_test(Path(temp), url)
             downloads_test(Path(temp), url)
             bookmark_details_test(Path(temp), url)

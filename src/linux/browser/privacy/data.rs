@@ -74,7 +74,22 @@ impl Browser {
                 .map_err(|_| "Could not clear history.")?
                 .map_err(|e| e.to_string());
             }
-            DataKind::Cookies => Types::COOKIES,
+            DataKind::Cookies => {
+                if let Some(seconds) = range.seconds() {
+                    let dates = self
+                        .shared
+                        .cookie_dates
+                        .as_ref()
+                        .ok_or("Choose Everything to clear cookies in this session.")?;
+                    let manager = self
+                        .shared
+                        .network
+                        .cookie_manager()
+                        .ok_or("Cannot access cookies.")?;
+                    return dates.remove_recent(&manager, seconds).await;
+                }
+                Types::COOKIES
+            }
             DataKind::Storage => {
                 Types::LOCAL_STORAGE
                     | Types::SESSION_STORAGE
@@ -138,6 +153,12 @@ impl Browser {
             .website_data_manager()
             .ok_or("Cannot reach website data.")?;
         let age = glib::TimeSpan::from_seconds(range.seconds().unwrap_or_default() as i64);
-        engine::clear(&manager, types, age).await
+        engine::clear(&manager, types, age).await?;
+        if kind == DataKind::Cookies
+            && let Some(dates) = &self.shared.cookie_dates
+        {
+            dates.cleared();
+        }
+        Ok(())
     }
 }

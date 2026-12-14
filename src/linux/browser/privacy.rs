@@ -17,6 +17,8 @@ use crate::{
 };
 use webkit6::{UserContentInjectedFrames, UserContentManager, UserStyleLevel, UserStyleSheet};
 
+mod cookies;
+pub(super) use cookies::CookieDates;
 mod data;
 mod lists;
 mod site;

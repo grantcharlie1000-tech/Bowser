@@ -61,6 +61,7 @@ mod update_ui;
 mod video;
 
 struct Shared {
+    cookie_dates: Option<Rc<privacy::CookieDates>>,
     trace: Log,
     benchmark: bool,
     benchmark_pressure: bool,
@@ -301,7 +302,15 @@ impl Shared {
         } else {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
+        let cookie_dates = if profile.is_guest() || options.benchmark_log.is_some() {
+            None
+        } else {
+            network
+                .cookie_manager()
+                .and_then(|manager| privacy::CookieDates::start(manager, storage))
+        };
         let shared = Rc::new(Self {
+            cookie_dates,
             trace,
             benchmark: options.benchmark_log.is_some(),
             benchmark_pressure: options.benchmark_memory_pressure,
