@@ -210,15 +210,13 @@ fn the_suggested_name_carries_the_date_and_extension() {
 
 // ---- Windows CNG: known answers and the sealed file ----
 
-#[cfg(windows)]
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
-#[cfg(windows)]
 #[test]
 fn pbkdf2_matches_the_published_vectors() {
-    use super::cng::pbkdf2_sha256;
+    use super::crypto::pbkdf2_sha256;
     // PBKDF2-HMAC-SHA256, P = "password", S = "salt", dkLen = 32.
     assert_eq!(
         pbkdf2_sha256(b"password", b"salt", 1).unwrap().to_vec(),
@@ -235,10 +233,9 @@ fn pbkdf2_matches_the_published_vectors() {
     );
 }
 
-#[cfg(windows)]
 #[test]
 fn aes_gcm_matches_the_published_vectors() {
-    use super::cng::{aes_gcm_open, aes_gcm_seal};
+    use super::crypto::{aes_gcm_open, aes_gcm_seal};
     // GCM specification test cases 13 and 14: 256-bit zero key, zero IV.
     let key = [0u8; 32];
     let nonce = [0u8; 12];
@@ -254,7 +251,6 @@ fn aes_gcm_matches_the_published_vectors() {
     assert_eq!(aes_gcm_open(&key, &nonce, &[], &cipher, &bad).unwrap_err(), BackupError::Password);
 }
 
-#[cfg(windows)]
 #[test]
 fn a_sealed_backup_opens_with_its_password_only_and_detects_any_change() {
     let entries = vec![

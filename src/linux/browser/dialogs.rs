@@ -1,4 +1,24 @@
 use super::*;
+use crate::permissions::{self, Decision, Permission};
+
+fn request_kinds(request: &webkit6::PermissionRequest) -> &'static [Permission] {
+    use Permission::*;
+    if let Some(media) = request.downcast_ref::<webkit6::UserMediaPermissionRequest>() {
+        return match (media.is_for_video_device(), media.is_for_audio_device()) {
+            (true, true) => &[Camera, Microphone],
+            (true, false) => &[Camera],
+            (false, true) => &[Microphone],
+            _ => &[],
+        };
+    }
+    if request.is::<webkit6::GeolocationPermissionRequest>() {
+        &[Geolocation]
+    } else if request.is::<webkit6::NotificationPermissionRequest>() {
+        &[Notifications]
+    } else {
+        &[]
+    }
+}
 
 fn requested_access(request: &webkit6::PermissionRequest) -> Option<&'static str> {
     if let Some(media) = request.downcast_ref::<webkit6::UserMediaPermissionRequest>() {
@@ -25,9 +45,78 @@ fn requested_access(request: &webkit6::PermissionRequest) -> Option<&'static str
 }
 
 impl Browser {
+    fn record_denial(&self, origin: &str, kinds: &[Permission]) {
+        for &kind in kinds {
+            self.shared
+                .denied
+                .borrow_mut()
+                .record(origin, kind, permissions::now_secs());
+        }
+        self.refresh_controls();
+    }
+
+    pub(super) fn denied_here(&self) -> bool {
+        !self.private(self.active())
+            && permissions::origin_of(&self.url()).is_some_and(|origin| {
+                self.shared
+                    .denied
+                    .borrow()
+                    .recent()
+                    .any(|r| r.origin == origin)
+            })
+    }
+
+    pub(super) fn popup_allowed(&self, id: TabId, view: &WebView) -> bool {
+        let Some(origin) = view.uri().as_deref().and_then(permissions::origin_of) else {
+            return false;
+        };
+        if self.private(id) || self.shared.profile.is_guest() || self.view().as_ref() != Some(view)
+        {
+            return false;
+        }
+        if self
+            .shared
+            .permissions
+            .borrow()
+            .allows(&origin, Permission::Popups)
+        {
+            return true;
+        }
+        self.record_denial(&origin, &[Permission::Popups]);
+        false
+    }
+
     // The GTK permission request does not identify the requesting frame. Ask for each
     // request in the active tab and never persist a grant against the top-level site.
     pub(super) fn permissions(self: &Rc<Self>, id: TabId, view: &WebView) {
+        view.connect_query_permission_state(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            #[upgrade_or]
+            false,
+            move |v, q| {
+                let Some(kind) = q.name().as_deref().and_then(Permission::from_name) else {
+                    return false;
+                };
+                let origin = q.security_origin().map(|o| o.to_str().to_string());
+                let blocked = w.private(id)
+                    || w.shared.profile.is_guest()
+                    || origin.is_none()
+                    || origin != v.uri().as_deref().and_then(permissions::origin_of)
+                    || w.shared
+                        .permissions
+                        .borrow()
+                        .decision(&origin.unwrap_or_default(), kind)
+                        == Some(Decision::Block);
+                // A state query reports an origin, the subsequent request may not.
+                if blocked {
+                    q.finish(webkit6::PermissionState::Denied);
+                    true
+                } else {
+                    false
+                }
+            }
+        ));
         view.connect_permission_request(glib::clone!(
             #[weak(rename_to = w)]
             self,
@@ -49,6 +138,12 @@ impl Browser {
                     request.deny();
                     return true;
                 }
+                let kinds=request_kinds(request);
+                if kinds.iter().any(|&k|w.shared.permissions.borrow().decision(&origin,k)==Some(Decision::Block)) {
+                    w.record_denial(&origin,kinds);
+                    request.deny();
+                    return true;
+                }
                 let detail = format!(
                     "This request comes from the tab at {origin}. It may come from embedded content."
                 );
@@ -59,8 +154,11 @@ impl Browser {
                     .text(format!("Allow access to {access}?"))
                     .secondary_text(detail)
                     .build();
+                if !kinds.is_empty() {
+                    dialog.add_button("Always block",gtk::ResponseType::Reject);
+                }
                 dialog.add_button("Deny", gtk::ResponseType::Cancel);
-                dialog.add_button("Allow", gtk::ResponseType::Accept);
+                dialog.add_button("Allow once", gtk::ResponseType::Accept);
                 dialog.set_default_response(gtk::ResponseType::Cancel);
                 let request = request.clone();
                 dialog.connect_response(glib::clone!(
@@ -75,6 +173,14 @@ impl Browser {
                         {
                             request.allow()
                         } else {
+                            w.record_denial(&origin,kinds);
+                            if response==gtk::ResponseType::Reject {
+                                for &kind in kinds {
+                                    if let Err(e)=w.shared.permissions.borrow_mut().set(&origin,kind,Some(Decision::Block)){
+                                        w.message(&e.to_string());
+                                    }
+                                }
+                            }
                             request.deny()
                         }
                         dialog.close();

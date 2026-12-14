@@ -1,10 +1,7 @@
 use super::super::{json::{self, Json}, protocol::{self, PanelFields}};
 use crate::{
     productivity::HistoryEntry,
-    win32::{
-        HistoryAction as Action, HistoryLine as Line, HistoryModel as Model,
-        HistoryRange as Range, HistoryRow as Row,
-    },
+    history_model::{Action, Line, Model, Range, Row},
 };
 
 /// Most hosts whose cached favicon rides along in one snapshot.

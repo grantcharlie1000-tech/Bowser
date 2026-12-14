@@ -41,7 +41,6 @@ impl StateIdentity {
 }
 
 #[derive(Debug)]
-#[cfg(any(windows, test))]
 enum Phase {
     Waiting,
     Ready(DocumentToken),
@@ -56,13 +55,10 @@ enum Phase {
 /// A slow machine can take longer to apply a bundle than the state stays still during startup
 /// (extensions, downloads, window activation), so an unbounded resend never converges. After this
 /// many resends the last applied bundle is revealed and the newer state follows as live updates.
-#[cfg(any(windows, test))]
 pub(crate) const MAX_STATE_REFRESHES: u8 = 2;
 
 #[derive(Debug)]
-#[cfg(any(windows, test))]
 pub(crate) struct Session { view: ChromeView, epoch: u64, revision: u32, refreshes: u8, phase: Phase }
-#[cfg(any(windows, test))]
 impl Session {
     pub(crate) fn new(view: ChromeView) -> Self { Self { view, epoch: 0, revision: 0, refreshes: 0, phase: Phase::Waiting } }
     pub(crate) fn navigate(&mut self) -> Option<u64> {
@@ -142,7 +138,6 @@ impl Session {
         match &self.phase { Phase::Applied { id, .. } => Some(id.clone()), _ => None }
     }
     pub(crate) fn fail(&mut self) { self.phase = Phase::Failed; }
-    #[cfg(windows)]
     pub(crate) fn accepts_failure(&self, id: &StateIdentity) -> bool {
         matches!(&self.phase, Phase::WaitingApplied { id: current, .. } | Phase::Applied { id: current, .. } if current == id)
     }

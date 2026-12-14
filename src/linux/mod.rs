@@ -2,7 +2,9 @@
 mod agent_host;
 mod browser;
 mod engine;
+mod fetch;
 mod model;
+mod ui;
 pub(crate) mod updates;
 
 use crate::{agent, performance::LaunchOptions, profile};

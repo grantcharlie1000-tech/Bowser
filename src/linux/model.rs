@@ -11,7 +11,7 @@ pub struct Model {
     pub spaces: WorkspaceSet,
     pub private: HashSet<TabId>,
     pub split: Option<(TabId, TabId)>,
-    closed: Vec<String>,
+    pub closed: Vec<String>,
 }
 
 impl Model {

@@ -54,7 +54,7 @@ fn row(label: &str, hint: &str) -> gtk::Button {
 }
 
 impl Browser {
-    pub(super) fn menu(self: &Rc<Self>) -> gtk::MenuButton {
+    pub(super) fn menu_popover(self: &Rc<Self>) -> gtk::Popover {
         let pop = gtk::Popover::new();
         let items = gtk::Box::new(Vertical, 1);
         for &(label, action, hint) in MENU {
@@ -72,9 +72,15 @@ impl Browser {
         }
         let list = panels::scroll(&items);
         list.set_min_content_width(292);
+        list.set_size_request(320, -1);
         list.set_max_content_height(590);
         list.set_propagate_natural_height(true);
         pop.set_child(Some(&list));
+        pop
+    }
+
+    pub(super) fn menu(self: &Rc<Self>) -> gtk::MenuButton {
+        let pop = self.menu_popover();
         gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text("Bowser menu")

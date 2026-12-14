@@ -20,7 +20,7 @@
 //! through a proxy, so the peer WinHTTP reports is the server itself.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::{
     net::ToSocketAddrs,
     time::{Duration, Instant},
@@ -138,7 +138,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Resolves `host` and returns its addresses only if every one is public.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn resolve_public(host: &str) -> Result<Vec<IpAddr>, FetchError> {
     let mut addresses = Vec::new();
     for address in (host, 443).to_socket_addrs().map_err(|_| FetchError::Network)? {
@@ -154,7 +154,7 @@ pub(crate) fn resolve_public(host: &str) -> Result<Vec<IpAddr>, FetchError> {
 
 /// [`resolve_public`], given at most the time left before `deadline`: the system resolver has no timeout
 /// of its own, so it runs on a short-lived thread that is abandoned if it does not answer in time.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn resolve_public_by(host: &str, deadline: Deadline) -> Result<Vec<IpAddr>, FetchError> {
     let left = deadline.remaining()?;
     let (answer, answered) = std::sync::mpsc::channel();
@@ -170,10 +170,10 @@ pub(crate) fn resolve_public_by(host: &str, deadline: Deadline) -> Result<Vec<Ip
 
 /// The wall-clock end of a whole fetch (every hop's name lookup, connection, request, headers and body).
 #[derive(Clone, Copy, Debug)]
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) struct Deadline(Instant);
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Deadline {
     pub(crate) fn after(started: Instant, seconds: u64) -> Self {
         Self(started + Duration::from_secs(seconds))
@@ -207,7 +207,7 @@ pub(crate) fn bound_timeouts(handle: *mut c_void, deadline: Deadline, usual: [i3
 /// (with the name sent in a `Host` header), so a name that changes its answer before WinHTTP looks it up
 /// again cannot send the request elsewhere. An `https` hop keeps the name, which the certificate check
 /// needs; WinHTTP's own lookup there is watched by [`peer_watch`]. IPv4 is preferred; IPv6 is bracketed.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(crate) fn connect_target(url: &Url, vetted: &[IpAddr]) -> Option<String> {
     let host = url.host_str()?;
     if url.scheme() != "http" {

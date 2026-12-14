@@ -44,7 +44,7 @@ impl WorkspaceIcon {
         Self::Globe,
         Self::Leaf,
     ];
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Briefcase => "briefcase",
             Self::Home => "home",

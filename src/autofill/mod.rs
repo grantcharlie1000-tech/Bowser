@@ -2,7 +2,7 @@
 //! the scripts that find and fill those fields.
 //!
 //! The wallet lives in `Autofill.dat` beside `Passwords.dat` and is protected the same way:
-//! DPAPI for the current Windows user, replaced atomically on every write
+//! encrypted for the current user and replaced atomically on every write
 //! (`passwords::write_protected`). Card security codes are never stored or captured.
 //!
 //! The in-page side is two pieces of JavaScript that share one field classifier

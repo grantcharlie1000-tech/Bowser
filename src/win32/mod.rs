@@ -37,8 +37,8 @@ mod panel_customize;
 mod panel_history;
 // --- panel host (lane P) ---
 pub(crate) use panel_history::{
-    Action as HistoryAction, Line as HistoryLine, Model as HistoryModel, Range as HistoryRange,
-    Row as HistoryRow, LIMIT as HISTORY_LIMIT, current_history_file, execute as execute_history_action,
+    Action as HistoryAction, Model as HistoryModel,
+    LIMIT as HISTORY_LIMIT, current_history_file, execute as execute_history_action,
     local_offset as history_local_offset, now_secs as history_now_secs, civil_date as history_civil_date,
 };
 mod html_panel;

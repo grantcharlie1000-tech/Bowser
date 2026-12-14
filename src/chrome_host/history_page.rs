@@ -1,7 +1,7 @@
 //! The history page's wire and the pure checks behind its commands (docs/design/history-page.md).
 //!
 //! - `snap` with `p:"historypage"` carries what the page shows: the recording state, the query it
-//!   answers, the day-grouped rows (the rail panel's model, `win32::HistoryModel`), cached favicons
+//!   answers, the day-grouped rows (the rail panel's model, `history_model::Model`), cached favicons
 //!   and the answer to the last change. Every string is capped and the whole message is kept under
 //!   what the page accepts.
 //! - `{t:"hpage",a:...}` commands come back; [`map_command`] accepts each action only with exactly
@@ -12,7 +12,7 @@ use super::json::{capped, Json};
 use super::panels::history::entry_id;
 use super::protocol::{favicon_data_uri, snap_json, PanelFields};
 use crate::productivity::HistoryEntry;
-use crate::win32::{history_civil_date as civil_date, HistoryLine as Line, HistoryModel as Model, HistoryRow as Row};
+use crate::history_model::{civil_date, Line, Model, Row};
 
 /// Longest search the page sends (its input's `maxLength`).
 pub const MAX_QUERY_CHARS: usize = 256;

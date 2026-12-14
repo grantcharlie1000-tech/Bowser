@@ -22,7 +22,24 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         page = self.path.split("?")[0]
-        if page == "/ocr":
+        if page == "/login":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<title>Login fixture</title><style>body{margin:60px}input{width:240px;height:36px}</style>
+                <form onsubmit="event.preventDefault();document.title='Submitted'">
+                <input id="u" autocomplete="username" placeholder="Username">
+                <input id="p" type="password" autocomplete="current-password" placeholder="Password">
+                <button type="submit">Sign in</button></form>
+                <script>
+                const bridge = window.chrome?.webview || window.webkit?.messageHandlers?.bowserForms;
+                if (bridge) document.title='Unexpected privileged bridge';
+                function check() {
+                    if (u.value==='BowserTest' && p.value==='SyntheticSecretForFixture')
+                        document.title='Filled login';
+                }
+                for (const field of [u,p]) field.addEventListener('input',check);
+                </script>"""
+        elif page == "/ocr":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             body = b"""<canvas width="780" height="200"></canvas><script>

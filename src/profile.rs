@@ -502,7 +502,6 @@ impl Profile {
     }
 
     /// Saved addresses and payment cards for form autofill, DPAPI-protected like the passwords.
-    #[cfg(windows)]
     pub fn autofill_file(&self) -> PathBuf {
         self.root.join(crate::autofill::FILE_NAME)
     }

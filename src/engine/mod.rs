@@ -94,46 +94,7 @@ pub enum MemoryTargetApply {
     Deferred,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BrowsingDataKind {
-    SiteData,
-    Cache,
-    History,
-    // --- Delete Browsing Data (thread T3) ---
-    /// Cookies alone.
-    Cookies,
-    /// Local storage, IndexedDB and the other DOM storage, service workers and cache storage.
-    Storage,
-    /// Form autofill entries (names, addresses and the like) the browser engine saved.
-    Autofill,
-    /// The engine's per-site settings (its own saved permissions and content settings).
-    SiteSettings,
-    // --- end Delete Browsing Data ---
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BrowsingDataRange {
-    LastHour,
-    LastDay,
-    LastSevenDays,
-    // --- Delete Browsing Data (thread T3) ---
-    LastFourWeeks,
-    // --- end Delete Browsing Data ---
-    AllTime,
-}
-
-impl BrowsingDataRange {
-    /// How far back the range reaches, in seconds, or `None` for everything.
-    pub fn seconds(self) -> Option<u64> {
-        match self {
-            Self::LastHour => Some(60 * 60),
-            Self::LastDay => Some(24 * 60 * 60),
-            Self::LastSevenDays => Some(7 * 24 * 60 * 60),
-            Self::LastFourWeeks => Some(28 * 24 * 60 * 60),
-            Self::AllTime => None,
-        }
-    }
-}
+pub use crate::browsing_data::{BrowsingDataKind, BrowsingDataRange};
 
 pub type NativeDocumentQuery = Box<dyn FnOnce() -> Option<url::Url>>;
 

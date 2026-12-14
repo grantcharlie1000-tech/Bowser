@@ -307,7 +307,7 @@ impl SidebarConfig {
                     }
                 }
                 Some("app") => {
-                    let Some(id) = f.next().and_then(|x| x.parse().ok()) else {
+                    let Some(id) = f.next().and_then(|x| x.parse::<u32>().ok()) else {
                         continue;
                     };
                     let name = unescape(f.next().unwrap_or(""));

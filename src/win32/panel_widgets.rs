@@ -202,13 +202,7 @@ pub(crate) fn letter_tile(title: &str) -> char {
 
 /// Host shown under a link: the URL's host without a leading `www.`. Unparseable input yields
 /// an empty string.
-pub(crate) fn host_label(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        .map(|h| h.strip_prefix("www.").unwrap_or(&h).to_owned())
-        .unwrap_or_default()
-}
+pub(crate) use crate::history_model::host_label;
 
 /// Days since 1970-01-01 for a proleptic Gregorian date.
 pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
@@ -231,17 +225,13 @@ pub(crate) fn local_offset_secs(local: [i64; 6], utc: [i64; 6]) -> i64 {
 }
 
 /// `HH:MM` for a Unix timestamp shifted by `offset_secs`.
-pub(crate) fn clock_label(timestamp: u64, offset_secs: i64) -> String {
-    let local = (timestamp as i64 + offset_secs).max(0);
-    let secs_of_day = local.rem_euclid(86400);
-    format!("{:02}:{:02}", secs_of_day / 3600, secs_of_day % 3600 / 60)
-}
+#[cfg(test)]
+pub(crate) use crate::history_model::clock_label;
 
 /// Shifts a Unix timestamp by a local offset, so that day-bucketing by `timestamp / 86400` groups
 /// by local calendar day.
-pub(crate) fn shift_to_local(timestamp: u64, offset_secs: i64) -> u64 {
-    (timestamp as i64 + offset_secs).max(0) as u64
-}
+#[cfg(test)]
+pub(crate) use crate::history_model::shift_to_local;
 
 /// Accent colour for a letter tile, picked from the host so the same site keeps its colour.
 pub(crate) fn tile_colour(host: &str) -> Rgba {

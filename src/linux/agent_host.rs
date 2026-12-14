@@ -78,7 +78,7 @@ async fn execute(
         let session = engine::session(Some(&dir))?;
         session.connect_download_started(|_, d| d.cancel());
         let view = WebView::builder().network_session(&session).build();
-        engine::restrict(&view, None, |_| {});
+        engine::restrict(&view, None, |_, _, _| {});
         view.connect_permission_request(|_, request| {
             request.deny();
             true

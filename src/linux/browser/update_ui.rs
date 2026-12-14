@@ -31,7 +31,7 @@ impl Shared {
         );
     }
 
-    fn check_updates(self: &Rc<Self>, automatic: bool) {
+    pub(super) fn check_updates(self: &Rc<Self>, automatic: bool) {
         let Some(channel) = self.channel.clone() else {
             return;
         };
@@ -51,6 +51,15 @@ impl Shared {
                     .await
                     .unwrap_or_else(|_| Err("Update check stopped.".into()));
                 shared.checking.set(false);
+                shared.check_result.set(match &result {
+                    Ok(Status::Skipped) => return,
+                    Ok(Status::Ready(_)) => "staged",
+                    Ok(Status::Latest) => "uptodate",
+                    Err(_) => "failed",
+                });
+                for w in shared.windows.borrow().iter() {
+                    w.refresh_settings();
+                }
                 let message = match result {
                     Ok(Status::Ready(text)) => text,
                     Ok(Status::Latest) if !automatic => "This version is up to date.".into(),

@@ -1,6 +1,5 @@
 //! Compile Bowser's supported rules into WebKit content blockers, before the first load.
-use super::{BUILTIN_LIST, ListKind, Rule, marker_kind, parse_line};
-use crate::settings::{BlockerLevel, Settings};
+use super::{Blocker, BlockerState, Level, Rule};
 use serde_json::{Value, json};
 use std::path::Path;
 use webkit6::{UserContentFilter, UserContentFilterStore, glib};
@@ -79,74 +78,71 @@ fn translate(rule: Rule) -> Value {
     json!({"trigger":trigger,"action":action})
 }
 
-fn rules(settings: &Settings, private: bool, user: &str) -> Vec<Value> {
-    let mut rules = vec![];
-    let mut kind = ListKind::Ads;
-    for line in BUILTIN_LIST.lines() {
-        if let Some(next) = marker_kind(line) {
-            kind = next;
-            continue;
+// Use the same parsed sources, budgets and tracker/advert split as the shared blocker.
+// Cosmetic and cookie rules are applied by document host using the shared CSS builder.
+fn rules(b: &Blocker) -> Vec<Value> {
+    let mut list = Vec::new();
+    for host in &b.hosts {
+        list.push(translate(Rule::Host(host.to_string())))
+    }
+    for (host, paths) in &b.paths {
+        for path in paths {
+            list.push(translate(Rule::Path {
+                host: host.to_string(),
+                pattern: path.to_string(),
+            }));
         }
-        if (private || settings.blocker_level == BlockerLevel::Ads || kind == ListKind::Trackers)
-            && let Some(rule) = parse_line(line)
-        {
-            rules.push(translate(rule))
+    }
+    for (host, paths) in &b.exact {
+        for path in paths {
+            list.push(translate(Rule::Exact {
+                host: host.to_string(),
+                path: path.to_string(),
+            }));
         }
     }
-    if private || settings.blocker_level == BlockerLevel::Ads {
-        rules.extend(
-            user.lines()
-                .filter(|s| s.is_ascii() && s.len() <= 512)
-                .filter_map(parse_line)
-                .take(10000)
-                .map(translate),
-        );
+    for rule in &b.substrings {
+        list.push(translate(Rule::Substring {
+            pattern: rule.pattern.to_string(),
+            third_party_only: rule.third_party_only,
+            domains: rule.domains.iter().map(ToString::to_string).collect(),
+        }));
     }
-    if !private && !settings.blocker_allow.is_empty() {
-        let allow = settings
-            .blocker_allow
-            .iter()
-            .map(|s| host_filter(s))
-            .collect::<Vec<_>>();
-        rules.push(json!({"trigger":{"url-filter":".*","if-top-url":allow},"action":{"type":"ignore-previous-rules"}}));
-    }
-    rules
+    list
 }
 
-pub fn compile(
-    dir: &Path,
-    settings: &Settings,
-    private: bool,
-) -> Result<Option<UserContentFilter>, String> {
-    if !private && !settings.blocker_enabled {
-        return Ok(None);
+pub struct Filters {
+    trackers: Option<UserContentFilter>,
+    ads: Option<UserContentFilter>,
+}
+
+impl Filters {
+    pub fn compile(dir: &Path, state: &BlockerState) -> Result<Self, String> {
+        let cache = dir.join("Cache/Filters");
+        let store = UserContentFilterStore::new(cache.to_str().ok_or("Invalid profile path")?);
+        let compile = |name: &str, blocker: &Blocker| {
+            let list = rules(blocker);
+            if list.is_empty() {
+                return Ok(None);
+            }
+            let data = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
+            glib::MainContext::default()
+                .block_on(store.save_future(name, &glib::Bytes::from_owned(data)))
+                .map(Some)
+                .map_err(|e| format!("Cannot load content filter: {e}"))
+        };
+        Ok(Self {
+            trackers: compile("trackers", &state.trackers)?,
+            ads: compile("ads", &state.matcher)?,
+        })
     }
-    let user = dir.join(super::USER_LIST_NAME);
-    let extra = if user
-        .metadata()
-        .is_ok_and(|m| m.len() <= super::MAX_USER_LIST_BYTES as u64)
-    {
-        std::fs::read_to_string(user).unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let cache = dir.join("Cache/Filters");
-    let store = UserContentFilterStore::new(cache.to_str().ok_or("Invalid profile path")?);
-    let name = if private { "private" } else { "regular" };
-    let save = |text: &str| {
-        let data =
-            serde_json::to_vec(&rules(settings, private, text)).map_err(|e| e.to_string())?;
-        glib::MainContext::default()
-            .block_on(store.save_future(name, &glib::Bytes::from_owned(data)))
-            .map(Some)
-            .map_err(|e| format!("Cannot load content filter: {e}"))
-    };
-    match save(&extra) {
-        Err(error) if !extra.is_empty() => {
-            eprintln!("Bowser: {error}. Using built-in rules only.");
-            save("")
+
+    pub fn get(&self, level: Level) -> Option<&UserContentFilter> {
+        match level {
+            Level::None => None,
+            Level::Ads => self.ads.as_ref(),
+            Level::Trackers => self.trackers.as_ref(),
         }
-        result => result,
     }
 }
 
@@ -155,21 +151,15 @@ mod tests {
     use super::*;
     #[test]
     fn private_filter_ignores_exceptions_and_blocks_third_party_hosts_only() {
-        let s = Settings {
-            blocker_allow: vec!["example.com".into()],
-            ..Settings::default()
-        };
-        let regular = rules(&s, false, "");
-        assert_eq!(
-            regular.last().unwrap()["action"]["type"],
-            "ignore-previous-rules"
-        );
-        let private = rules(&s, true, "");
-        assert!(
-            private
-                .iter()
-                .all(|r| r["action"]["type"] != "ignore-previous-rules")
-        );
+        let b = Blocker::from_lists(Some("||blocked.test^"));
+        let state = BlockerState::new(b, &["example.com".to_string()]);
+        assert_eq!(state.level_for("example.com", false), Level::None);
+        assert_eq!(state.level_for("example.com", true), Level::Ads);
+        assert!(rules(&state.matcher).iter().any(|item| {
+            item["trigger"]["url-filter"]
+                .as_str()
+                .is_some_and(|s| s.contains("blocked\\.test"))
+        }));
         let host = translate(Rule::Host("blocked.test".into()));
         assert_eq!(host["trigger"]["load-type"][0], "third-party");
         assert!(

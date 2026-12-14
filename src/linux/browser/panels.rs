@@ -63,7 +63,7 @@ impl Browser {
                         w.shared.update_downloads();
                     }),
                 ));
-                for d in shared.active_downloads.borrow().iter() {
+                for d in shared.active_downloads.borrow().values() {
                     let row = gtk::Box::new(Horizontal, 6);
                     let progress = gtk::ProgressBar::builder()
                         .hexpand(true)

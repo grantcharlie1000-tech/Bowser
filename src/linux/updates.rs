@@ -251,6 +251,11 @@ impl Channel {
         pin.verify(&data).then_some(pin)
     }
 
+    pub fn ready_version(&self) -> Option<String> {
+        self.ready()
+            .map(|pin| format!("{}-{}", pin.build.0, pin.build.1))
+    }
+
     fn ready(&self) -> Option<Pin> {
         self.stored().filter(|pin| pin.build > current())
     }

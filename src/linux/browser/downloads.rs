@@ -20,6 +20,15 @@ impl Shared {
             self.downloads.n_items(),
             &rows.iter().map(String::as_str).collect::<Vec<_>>(),
         );
+        drop(log);
+        self.download_changed();
+    }
+
+    fn download_changed(&self) {
+        for w in self.windows.borrow().iter() {
+            w.refresh_controls();
+            w.refresh_downloads();
+        }
     }
 
     pub(super) fn download_dir(&self) -> std::io::Result<std::path::PathBuf> {
@@ -35,7 +44,9 @@ impl Shared {
             #[weak(rename_to=shared)]
             self,
             move |_, d| {
-                shared.active_downloads.borrow_mut().push(d.clone());
+                let key = next.get();
+                next.set(key + 1);
+                shared.active_downloads.borrow_mut().insert(key, d.clone());
                 d.set_allow_overwrite(false);
                 d.connect_decide_destination(glib::clone!(
                     #[weak]
@@ -48,7 +59,7 @@ impl Shared {
                             shared.download_dir().ok().and_then(|dir| {
                                 crate::downloads::unique_path(&dir, &name, &|p| {
                                     p.symlink_metadata().is_ok()
-                                        || shared.active_downloads.borrow().iter().any(|other| {
+                                        || shared.active_downloads.borrow().values().any(|other| {
                                             other.destination().as_deref() == p.to_str()
                                         })
                                 })
@@ -89,8 +100,6 @@ impl Shared {
                         true
                     }
                 ));
-                let key = next.get();
-                next.set(key + 1);
                 d.connect_created_destination(glib::clone!(
                     #[weak]
                     shared,
@@ -114,6 +123,33 @@ impl Shared {
                             },
                             now_ms(),
                         );
+                        shared.download_changed();
+                    }
+                ));
+                let last = Cell::new(0);
+                d.connect_received_data(glib::clone!(
+                    #[weak]
+                    shared,
+                    move |d, _| {
+                        let now = now_ms();
+                        if now.saturating_sub(last.get()) < 200 {
+                            return;
+                        }
+                        last.set(now);
+                        let total = d
+                            .response()
+                            .map(|r| r.content_length() as i64)
+                            .filter(|&n| n > 0)
+                            .unwrap_or(-1);
+                        shared.download_log.borrow_mut().on_event(
+                            DownloadEvent::Progress {
+                                key,
+                                got: d.received_data_length(),
+                                total,
+                            },
+                            now,
+                        );
+                        shared.download_changed();
                     }
                 ));
                 let error = Rc::new(RefCell::new(None));
@@ -128,10 +164,7 @@ impl Shared {
                     #[weak]
                     shared,
                     move |d| {
-                        shared
-                            .active_downloads
-                            .borrow_mut()
-                            .retain(|other| other != d);
+                        shared.active_downloads.borrow_mut().remove(&key);
                         let error = error.take();
                         let state = match &error {
                             Some(e) if e.matches(webkit6::DownloadError::CancelledByUser) => {

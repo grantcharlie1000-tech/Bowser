@@ -29,7 +29,11 @@ use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
 #[cfg(windows)]
-mod cng;
+#[path = "cng.rs"]
+mod crypto;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod crypto;
 
 pub const MAGIC: &[u8; 8] = b"BWSRBAK1";
 pub const VERSION: u8 = 1;
@@ -118,7 +122,7 @@ impl std::fmt::Display for BackupError {
             Self::Password => f.write_str("The password is wrong, or the file is damaged."),
             Self::Format(what) => write!(f, "This is not a Bowser backup file ({what})."),
             Self::TooLarge => f.write_str("The backup is too large."),
-            Self::Crypto => f.write_str("Windows could not encrypt or decrypt the backup."),
+            Self::Crypto => f.write_str("Bowser could not encrypt or decrypt the backup."),
             Self::Io(error) => write!(f, "The file could not be read or written: {error}"),
         }
     }
@@ -297,7 +301,6 @@ pub fn password_ok(password: &str) -> bool {
 }
 
 /// Encrypts `entries` under `password` into a complete backup file.
-#[cfg(windows)]
 pub fn seal(password: &str, entries: &[Entry]) -> Result<Vec<u8>, BackupError> {
     if !password_ok(password) {
         return Err(BackupError::Password);
@@ -305,12 +308,12 @@ pub fn seal(password: &str, entries: &[Entry]) -> Result<Vec<u8>, BackupError> {
     let plain = encode_entries(entries)?;
     let mut salt = [0u8; SALT_LEN];
     let mut nonce = [0u8; NONCE_LEN];
-    cng::random(&mut salt)?;
-    cng::random(&mut nonce)?;
+    crypto::random(&mut salt)?;
+    crypto::random(&mut nonce)?;
     let header = Header { iterations: ITERATIONS, salt, nonce };
     let head = header.to_bytes();
-    let key = cng::pbkdf2_sha256(password.as_bytes(), &salt, ITERATIONS)?;
-    let (cipher, tag) = cng::aes_gcm_seal(&key, &nonce, &head, &plain)?;
+    let key = crypto::pbkdf2_sha256(password.as_bytes(), &salt, ITERATIONS)?;
+    let (cipher, tag) = crypto::aes_gcm_seal(&key, &nonce, &head, &plain)?;
     let mut out = Vec::with_capacity(HEADER_LEN + cipher.len() + TAG_LEN);
     out.extend_from_slice(&head);
     out.extend_from_slice(&cipher);
@@ -319,13 +322,12 @@ pub fn seal(password: &str, entries: &[Entry]) -> Result<Vec<u8>, BackupError> {
 }
 
 /// Decrypts a backup file and returns its entries.
-#[cfg(windows)]
 pub fn open(password: &str, file: &[u8]) -> Result<Vec<Entry>, BackupError> {
     let (header, rest) = Header::parse(file)?;
     let (cipher, tag) = rest.split_at(rest.len() - TAG_LEN);
     let tag: [u8; TAG_LEN] = tag.try_into().map_err(|_| BackupError::Format("tag"))?;
-    let key = cng::pbkdf2_sha256(password.as_bytes(), &header.salt, header.iterations)?;
-    let plain = cng::aes_gcm_open(&key, &header.nonce, &file[..HEADER_LEN], cipher, &tag)?;
+    let key = crypto::pbkdf2_sha256(password.as_bytes(), &header.salt, header.iterations)?;
+    let plain = crypto::aes_gcm_open(&key, &header.nonce, &file[..HEADER_LEN], cipher, &tag)?;
     decode_entries(&plain)
 }
 
@@ -573,3 +575,5 @@ pub fn pending_dir(profile_dir: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod store;

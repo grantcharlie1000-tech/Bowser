@@ -1,0 +1,135 @@
+use super::*;
+use crate::downloads::{Ack, Action as Row, EngineCommand, Outcome};
+use host::downloads_page::{self as wire, Action};
+
+impl Browser {
+    pub(in crate::linux::browser) fn refresh_downloads(&self) {
+        if let Some(view) = self.stack.visible_child().and_downcast::<WebView>()
+            && view.uri().as_deref() == Some(assets::DOWNLOADS_PAGE_START_URL)
+        {
+            self.downloads_snapshot(&view, Ack::None);
+        }
+    }
+
+    fn downloads_snapshot(&self, view: &WebView, ack: Ack) {
+        let mut log = self.shared.download_log.borrow_mut();
+        log.refresh_missing_if_stale(glib::real_time() as u64 / 1000, &Path::is_file);
+        let page = log.snapshot_for_page(&self.pages.downloads_query.borrow(), ack, now());
+        ui::send(view, &[page]);
+    }
+
+    fn launch_file(&self, path: &Path) {
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(
+            &gio::File::for_path(path).uri(),
+            None::<&gio::AppLaunchContext>,
+        ) {
+            self.message(&format!("Could not open this file or folder: {error}"))
+        }
+    }
+
+    pub(in crate::linux::browser) fn download_action(self: &Rc<Self>, id: u32, action: Row) -> Ack {
+        let outcome = self.shared.download_log.borrow_mut().act(id, action);
+        match outcome {
+            Outcome::Changed => {
+                self.shared.update_downloads();
+                return if action == Row::ClearAll {
+                    Ack::Cleared
+                } else {
+                    Ack::Removed
+                };
+            }
+            Outcome::Engine {
+                key,
+                command: EngineCommand::Cancel,
+            } => {
+                let download = self.shared.active_downloads.borrow().get(&key).cloned();
+                if let Some(d) = download {
+                    d.cancel()
+                }
+            }
+            Outcome::OpenFile(path) => {
+                let prompt = gtk::MessageDialog::builder()
+                    .transient_for(&self.window)
+                    .modal(true)
+                    .text("Open this download?")
+                    .secondary_text(path.display().to_string())
+                    .build();
+                prompt.add_button("Cancel", gtk::ResponseType::Cancel);
+                prompt.add_button("Open", gtk::ResponseType::Accept);
+                prompt.set_default_response(gtk::ResponseType::Cancel);
+                prompt.connect_response(glib::clone!(
+                    #[weak(rename_to=w)]
+                    self,
+                    move |dialog, res| {
+                        dialog.close();
+                        if res == gtk::ResponseType::Accept && path.is_file() {
+                            w.launch_file(&path)
+                        }
+                    }
+                ));
+                prompt.present();
+            }
+            Outcome::ShowInFolder(path) => {
+                if let Some(dir) = path.parent() {
+                    self.launch_file(dir)
+                }
+            }
+            Outcome::OpenFolder => {
+                if let Ok(dir) = self.shared.download_dir() {
+                    self.launch_file(&dir)
+                }
+            }
+            Outcome::OpenPage => self.action("downloads"),
+            Outcome::CopyLink(text) => self.window.clipboard().set_text(&text),
+            Outcome::Retry(text) => {
+                if let Some(url) = engine::web_url(&text) {
+                    self.shared.network.download_uri(url.as_str());
+                }
+            }
+            _ => return Ack::Failed,
+        }
+        Ack::None
+    }
+
+    pub(super) fn downloads_command(self: &Rc<Self>, view: &WebView, cmd: Command) {
+        let action = match cmd {
+            Command::Ready => {
+                if self.shared.download_log.borrow_mut().mark_seen() {
+                    self.refresh_controls()
+                }
+                Action::Refresh
+            }
+            Command::Panel {
+                kind: PanelType::DownloadsPage,
+                f,
+            } => match wire::map_command(&f) {
+                Some(a) => a,
+                None => return,
+            },
+            _ => return,
+        };
+        let ack = match action {
+            Action::Refresh => Ack::None,
+            Action::Search(query) => {
+                self.pages.downloads_query.replace(query);
+                Ack::None
+            }
+            Action::Undo => {
+                let count = self.shared.download_log.borrow_mut().undo();
+                self.shared.update_downloads();
+                if count > 0 {
+                    Ack::Restored
+                } else {
+                    Ack::Failed
+                }
+            }
+            Action::Settings => {
+                return self
+                    .open_link(InternalPage::Settings(Some(Section::Downloads)).url(), true);
+            }
+            Action::List(action) => self.download_action(0, action),
+            Action::Row { id, action } => self.download_action(id, action),
+        };
+        self.downloads_snapshot(view, ack)
+    }
+}

@@ -179,6 +179,39 @@ fn read_for_change(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
+pub(crate) fn save_bookmark(url:&str,name:&str,folder:u64,nickname:&str,description:&str)->Result<(),String>{
+    let profile = crate::profile::active().map_err(|_| "The profile is not ready.".to_owned())?;
+    if !crate::productivity::profile_allows_productivity(&profile) {
+        return Err("Bookmarks are not saved in a guest session.".to_owned());
+    }
+    let mut store = BookmarkStore::load(profile.root()).map_err(|error| format!("Bookmarks could not be loaded: {error}"))?;
+    let mut extras = Extras::load_for_change(profile.root()).map_err(|error| format!("Bookmark details could not be loaded: {error}"))?;
+    extras.prune(&store);
+    let before = store.clone();
+    let parent = store.resolve_parent(folder).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
+    let existing = store.find_url(url).map(|item| (item.id, item.parent));
+    // The nickname is checked before anything is written.
+    match existing {
+        Some((id, was_in)) => {
+            extras.set(id, nickname, description)?;
+            store.update_bookmark(id, name, url).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
+            // Only a change of folder moves it (to the end of the new one); a rename keeps its place.
+            if was_in != parent {
+                let at = store.children(parent).len();
+                store.move_item(id, parent, at).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
+            }
+        }
+        None => {
+            let id = store.add_bookmark(parent, name, url).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
+            extras.set(id, nickname, description)?;
+        }
+    };
+    store.set_last_folder(parent);
+    store.save(profile.root()).map_err(|error| format!("Bookmark could not be saved: {error}"))?;
+    extras.save(profile.root()).map_err(|error| format!("Bookmark details could not be saved: {error}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

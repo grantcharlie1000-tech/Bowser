@@ -109,39 +109,50 @@ impl Browser {
     }
 
     pub(super) fn change_setting(self: &Rc<Self>, edit: impl FnOnce(&mut Settings)) {
+        if let Err(error) = self.save_settings(|s| {
+            edit(s);
+            true
+        }) {
+            self.message(&error);
+        }
+    }
+
+    pub(super) fn save_settings(
+        self: &Rc<Self>,
+        edit: impl FnOnce(&mut Settings) -> bool,
+    ) -> Result<(), String> {
         let old = self.shared.settings.borrow().clone();
-        let mut s = old.clone();
-        edit(&mut s);
+        let mut s = settings::read_strict(&self.shared.profile.settings_file())
+            .map_err(|e| format!("Cannot read settings: {e}"))?;
+        if !edit(&mut s) {
+            return Err("That value is not allowed. Nothing was saved.".into());
+        }
         let blocker = s.blocker_enabled != old.blocker_enabled
             || s.blocker_level != old.blocker_level
-            || s.blocker_allow != old.blocker_allow;
-        let filter = if blocker {
-            match crate::blocker::webkit::compile(self.shared.profile.root(), &s, false) {
-                Ok(value) => value,
-                Err(e) => {
-                    self.message(&e);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        if let Err(e) = settings::save(&self.shared.profile.settings_file(), &s) {
-            self.message(&format!("Cannot save settings: {e}"));
-            return;
-        }
+            || s.blocker_allow != old.blocker_allow
+            || s.cookie_notices != old.cookie_notices
+            || s.force_dark_websites != old.force_dark_websites
+            || s.website_appearance != old.website_appearance;
+        settings::save(&self.shared.profile.settings_file(), &s)
+            .map_err(|e| format!("Cannot save settings: {e}"))?;
         if blocker {
-            self.shared.filters.borrow_mut()[0] = filter
+            self.shared.blocker.borrow_mut().apply_settings(&s);
         }
         let content = blocker || old.spoiler != s.spoiler;
         let layout = old.tab_layout != s.tab_layout
             || old.sidebar_width != s.sidebar_width
+            || old.sidebar_collapsed != s.sidebar_collapsed
+            || old.tabs != s.tabs
             || old.show_home_button != s.show_home_button;
         let pages = old.default_zoom != s.default_zoom || old.font_size != s.font_size;
         let retention_changed = old.history_retention != s.history_retention;
         history_retention::set_current(s.history_retention);
         crate::spoiler_feed::set_enabled(s.spoiler.enabled && s.spoiler.feed);
-        let theme_changed = s.themes != old.themes;
+        let theme_changed =
+            s.themes != old.themes || s.theme != old.theme || s.theme_accent != old.theme_accent;
+        if s.tracking_prevention != old.tracking_prevention {
+            engine::tracking(&self.shared.network, s.tracking_prevention);
+        }
         self.shared.settings.replace(s);
         if theme_changed {
             self.shared.apply_theme();
@@ -153,6 +164,16 @@ impl Browser {
             });
         }
         for w in self.shared.windows.borrow().iter() {
+            w.pages.start.take();
+            w.refresh_controls();
+            if let Some(view) = w.stack.visible_child().and_downcast::<WebView>()
+                && view
+                    .uri()
+                    .as_deref()
+                    .is_some_and(|uri| uri.starts_with("bowser-ui://app/"))
+            {
+                crate::linux::ui::send(&view, &[w.view_state().theme_only().to_json()]);
+            }
             if layout {
                 w.layout();
                 w.sync()
@@ -162,15 +183,19 @@ impl Browser {
                     w.apply_page_preferences(id, view)
                 }
                 if content && let Some(manager) = view.user_content_manager() {
-                    self.shared.configure_content(&manager, w.private(id))
+                    self.shared.configure_content(&manager, w.private(id));
+                    self.shared.configure_site(
+                        &manager,
+                        w.private(id),
+                        &view.uri().unwrap_or_default(),
+                    );
                 }
             }
         }
-        self.message(if content {
-            "Settings saved. Reload open pages to apply content changes."
-        } else {
-            "Settings saved."
-        });
+        if content {
+            self.message("Settings saved. Reload open pages to apply content changes.")
+        }
+        Ok(())
     }
 
     fn toggle(

@@ -247,7 +247,6 @@ mod tests {
         assert_eq!(Strength(4).label(), "Very strong");
     }
 
-    #[cfg(windows)]
     #[test]
     fn generated_passwords_hold_every_requested_class() {
         for _ in 0..50 {

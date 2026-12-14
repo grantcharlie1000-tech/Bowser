@@ -1,6 +1,6 @@
 use super::{engine, model::Model};
 use crate::{
-    history_retention, internal_page, navigation,
+    history_retention, internal_page,
     performance::LaunchOptions,
     productivity,
     profile::{self, GuestSession, Profile},
@@ -29,15 +29,24 @@ use std::{
 use url::Url;
 use webkit6::{LoadEvent, NetworkSession, WebView, gio, glib, gtk, prelude::*};
 
+mod autofill;
 mod commands;
+mod controls;
 mod dialogs;
 mod downloads;
 mod ocr;
+mod pages;
 mod panels;
+mod popup;
 mod preferences;
+mod privacy;
 mod update_ui;
 
 struct Shared {
+    ui: Option<super::ui::Context>,
+    engines: RefCell<crate::search_engines::EngineStore>,
+    bookmarks: RefCell<crate::bookmarks::BookmarkStore>,
+    groups: RefCell<crate::tab_groups::GroupPreferences>,
     profile: Profile,
     settings: RefCell<Settings>,
     sites: RefCell<SitePrefsStore>,
@@ -45,11 +54,21 @@ struct Shared {
     downloads: gtk::StringList,
     download_log: RefCell<crate::downloads::DownloadManager>,
     history_generation: Cell<u64>,
+    recent: RefCell<crate::omnibox::History>,
     scanning: Cell<bool>,
     channel: Option<super::updates::Channel>,
     checking: Cell<bool>,
-    active_downloads: RefCell<Vec<webkit6::Download>>,
-    filters: RefCell<[Option<webkit6::UserContentFilter>; 2]>,
+    check_result: Cell<&'static str>,
+    restart: Cell<bool>,
+    active_downloads: RefCell<HashMap<u64, webkit6::Download>>,
+    filters: RefCell<crate::blocker::webkit::Filters>,
+    blocker: RefCell<crate::blocker::BlockerState>,
+    permissions: RefCell<crate::permissions::PermissionStore>,
+    denied: RefCell<crate::permissions::DeniedLog>,
+    stats: RefCell<crate::privacy_stats::PrivacyStats>,
+    blocked: Cell<u64>,
+    protection_result: RefCell<Option<crate::chrome_host::panels::protection::CommandResult>>,
+    source_busy: Cell<bool>,
     windows: RefCell<Vec<Rc<Browser>>>,
     _lock: std::fs::File,
 }
@@ -146,7 +165,9 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         }
     });
     let code = app.run_with_args(&args);
+    let mut restart = false;
     if let Some(shared) = state.get() {
+        restart = shared.restart.get();
         for window in shared.windows.take() {
             window.finish();
         }
@@ -157,6 +178,15 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         productivity::flush_pending_history();
         crate::background_write::flush();
         history_retention::finish_at_exit();
+    }
+    if restart {
+        use std::os::unix::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut command = std::process::Command::new(exe);
+        if let Some(name) = state.get().and_then(|s| s.profile.name()) {
+            command.arg("--profile").arg(name);
+        }
+        return Err(format!("Cannot restart Bowser: {}", command.exec()));
     }
     if code == glib::ExitCode::SUCCESS {
         Ok(())
@@ -177,6 +207,10 @@ impl Shared {
                 profile.listed_name(),
             );
         }
+        if !profile.is_guest() {
+            crate::backup::apply_pending_restore(profile.root(), crate::backup::store::now_secs())
+                .map_err(|e| format!("Cannot restore the backup: {e}"))?;
+        }
         let settings = Settings::load(&profile.settings_file());
         history_retention::set_current(settings.history_retention);
         history_retention::start_session();
@@ -189,28 +223,59 @@ impl Shared {
             channel.is_some(),
         );
         let network = engine::session((!profile.is_guest()).then_some(profile.root()))?;
-        let filters = [
-            crate::blocker::webkit::compile(profile.root(), &settings, false)?,
-            crate::blocker::webkit::compile(profile.root(), &settings, true)?,
-        ];
+        engine::tracking(&network, settings.tracking_prevention);
+        let mut blocker =
+            crate::blocker::BlockerState::load(profile.root(), &settings.blocker_allow);
+        blocker.apply_settings(&settings);
+        let filters = crate::blocker::webkit::Filters::compile(profile.root(), &blocker)?;
         let log = if profile.is_guest() {
             crate::downloads::DownloadManager::in_memory(true)
         } else {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
         let shared = Rc::new(Self {
+            ui: crate::chrome_host::ui_mode(std::env::var("BOWSER_UI").ok().as_deref(), true)
+                .then(super::ui::Context::new),
+            engines: RefCell::new(crate::search_engines::EngineStore::load(
+                profile.root(),
+                settings.search_engine,
+                std::fs::read_to_string(profile.search_provider_file())
+                    .ok()
+                    .as_deref()
+                    .map(str::trim),
+            )),
+            bookmarks: RefCell::new(
+                crate::bookmarks::BookmarkStore::load(profile.root()).unwrap_or_default(),
+            ),
+            groups: RefCell::new(crate::tab_groups::GroupPreferences::load(
+                &profile.tab_groups_file(),
+            )),
             download_log: RefCell::new(log),
             filters: RefCell::new(filters),
+            blocker: RefCell::new(blocker),
+            permissions: RefCell::new(crate::permissions::PermissionStore::load(
+                &profile.permissions_file(),
+            )),
+            denied: RefCell::default(),
+            stats: RefCell::new(crate::privacy_stats::PrivacyStats::load(
+                &profile.privacy_stats_file(),
+            )),
+            blocked: Cell::default(),
+            source_busy: Cell::default(),
+            protection_result: RefCell::default(),
             active_downloads: RefCell::default(),
             sites: RefCell::new(SitePrefsStore::load(&profile.site_prefs_file())),
             profile,
             settings: RefCell::new(settings),
             network,
             downloads: gtk::StringList::new(&[]),
+            recent: RefCell::default(),
             history_generation: Cell::new(0),
             scanning: Cell::new(false),
             channel,
             checking: Cell::new(false),
+            check_result: Cell::new("none"),
+            restart: Cell::new(false),
             windows: RefCell::new(vec![]),
             _lock: lock,
         });
@@ -286,6 +351,15 @@ impl Shared {
 }
 
 struct Browser {
+    controls: OnceCell<controls::Controls>,
+    overlay: gtk::Overlay,
+    popup: RefCell<Option<gtk::Overlay>>,
+    pages: pages::Pages,
+    icons: RefCell<HashMap<TabId, Vec<u8>>>,
+    blocks: RefCell<HashMap<TabId, u64>>,
+    header: gtk::Box,
+    address_host: gtk::Overlay,
+    tab_host: gtk::Overlay,
     shared: Rc<Shared>,
     window: gtk::ApplicationWindow,
     toolbar: gtk::Box,
@@ -307,6 +381,8 @@ struct Browser {
     writer: RefCell<Option<SessionWriter>>,
     primary: Cell<bool>,
     dirty: Cell<bool>,
+    prompt_open: Cell<bool>,
+    pending_post: RefCell<Option<String>>,
 }
 
 fn button(icon: &str, tip: &str) -> gtk::Button {
@@ -370,14 +446,39 @@ impl Browser {
             .placeholder_text("Find in page")
             .build();
         let root = gtk::Box::new(Vertical, 0);
-        root.append(&toolbar);
+        let address_host = gtk::Overlay::builder()
+            .child(&toolbar)
+            .hexpand(true)
+            .build();
+        let tab_host = gtk::Overlay::builder().child(&strip).build();
+        let header = gtk::Box::new(Horizontal, 0);
+        header.append(&address_host);
+        if shared.ui.is_some() {
+            let controls = gtk::WindowControls::new(gtk::PackType::End);
+            controls.set_decoration_layout(Some(":minimize,maximize,close"));
+            header.append(&controls);
+            header.add_css_class("bowser-header");
+            window.set_titlebar(Some(&header));
+        } else {
+            root.append(&header);
+        }
         root.append(&find);
         root.append(&status);
         root.append(&body);
-        window.set_child(Some(&root));
+        let overlay = gtk::Overlay::builder().child(&root).build();
+        window.set_child(Some(&overlay));
         let this = Rc::new(Self {
             shared,
             window,
+            controls: OnceCell::new(),
+            overlay,
+            popup: RefCell::default(),
+            pages: pages::Pages::default(),
+            blocks: RefCell::default(),
+            icons: RefCell::default(),
+            header,
+            address_host,
+            tab_host,
             toolbar,
             tabs,
             strip,
@@ -397,8 +498,11 @@ impl Browser {
             writer: RefCell::new(writer),
             primary: Cell::new(primary),
             dirty: Cell::new(false),
+            prompt_open: Cell::default(),
+            pending_post: RefCell::default(),
         });
         this.connect();
+        this.connect_controls();
         this.layout();
         this
     }
@@ -524,6 +628,7 @@ impl Browser {
         );
         let orientation = if vertical { Vertical } else { Horizontal };
         self.tabs.set_orientation(orientation);
+        self.layout_controls();
         self.tabs.set_halign(if vertical {
             gtk::Align::Fill
         } else {
@@ -532,8 +637,8 @@ impl Browser {
         self.body
             .set_orientation(if vertical { Horizontal } else { Vertical });
         // A tab button expands inside its row, but the strip must not share the page's space.
-        self.strip.set_hexpand(!vertical);
-        self.strip.set_vexpand(vertical);
+        self.tab_host.set_hexpand(!vertical);
+        self.tab_host.set_vexpand(vertical);
         self.strip.set_policy(
             if vertical {
                 gtk::PolicyType::Never
@@ -546,6 +651,14 @@ impl Browser {
                 gtk::PolicyType::Never
             },
         );
+        self.tab_host.set_size_request(
+            if vertical {
+                i32::from(settings.sidebar_width)
+            } else {
+                -1
+            },
+            if vertical { -1 } else { 40 },
+        );
         self.strip.set_min_content_width(if vertical {
             i32::from(settings.sidebar_width)
         } else {
@@ -553,18 +666,18 @@ impl Browser {
         });
         self.strip
             .set_min_content_height(if vertical { -1 } else { 46 });
-        if self.strip.parent().is_none() {
-            self.body.prepend(&self.strip)
+        if self.tab_host.parent().is_none() {
+            self.body.prepend(&self.tab_host)
         }
         if matches!(
             settings.tab_layout,
             settings::TabLayout::VerticalRight | settings::TabLayout::TabsBottom
         ) {
             self.body
-                .reorder_child_after(&self.strip, Some(&self.split));
+                .reorder_child_after(&self.tab_host, Some(&self.split));
         } else {
             self.body
-                .reorder_child_after(&self.strip, None::<&gtk::Widget>);
+                .reorder_child_after(&self.tab_host, None::<&gtk::Widget>);
         }
     }
 
@@ -607,6 +720,7 @@ impl Browser {
     }
 
     fn changed(self: &Rc<Self>) {
+        self.refresh_controls();
         if self.writer.borrow().is_none() || self.dirty.replace(true) {
             return;
         }
@@ -627,6 +741,9 @@ impl Browser {
     }
 
     fn focus_address(&self) {
+        if self.focus_controls() {
+            return;
+        }
         self.address.grab_focus();
         self.address.select_region(0, -1);
     }
@@ -776,6 +893,7 @@ impl Browser {
     }
 
     fn update(&self, id: TabId, force: bool) {
+        self.refresh_controls();
         let model = self.model.borrow();
         let Some(tab) = model.tabs.get(id) else {
             return;
@@ -850,40 +968,11 @@ impl Browser {
     }
 
     fn submit(self: &Rc<Self>) {
-        let input = self.address.text();
-        if let Some(page) = internal_page::parse_input(input.trim()) {
-            if !page.is_store() {
-                self.navigate(page.url());
-                return;
-            }
-        }
-        let provider = navigation::SearchProvider::from_config(
-            self.shared.settings.borrow().search_engine,
-            &self.shared.profile.search_provider_file(),
-        );
-        match navigation::resolve_input(&input, &provider) {
-            Ok(navigation::NavigationTarget::Empty) => {}
-            Ok(navigation::NavigationTarget::Web(mut url)) => {
-                if url.scheme() == "http" && self.shared.settings.borrow().address.always_https {
-                    let _ = url.set_scheme("https");
-                }
-                self.navigate(url)
-            }
-            Ok(navigation::NavigationTarget::Search { url, .. }) => {
-                if !self.shared.settings.borrow().address.search_in_address {
-                    self.message("Search is off. Enter a website address.");
-                    return;
-                }
-                if self.shared.settings.borrow().address.search_new_tab && !self.url().is_empty() {
-                    self.new_tab(self.private(self.active()))
-                }
-                self.navigate(url)
-            }
-            Err(error) => self.message(&error.to_string()),
-        }
+        self.submit_text(&self.address.text(), Default::default())
     }
 
     fn navigate(self: &Rc<Self>, url: Url) {
+        self.hide_suggestions();
         self.message("");
         if internal_page::is_internal(&url) && self.private(self.active()) {
             self.new_tab(false)
@@ -895,7 +984,15 @@ impl Browser {
             self.show_active();
         } else if let Some(view) = self.view() {
             view.grab_focus();
-            view.load_uri(url.as_str());
+            if let Some(manager) = view.user_content_manager() {
+                self.shared
+                    .configure_site(&manager, self.private(id), url.as_str());
+            }
+            if let Some(form) = self.pending_post.take() {
+                view.load_html(&form, None)
+            } else {
+                view.load_uri(url.as_str());
+            }
         } else {
             self.show_active()
         }
@@ -904,6 +1001,8 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        self.icons.borrow_mut().remove(&id);
+        self.blocks.borrow_mut().remove(&id);
         let view = self.views.borrow_mut().remove(&id);
         if let Some(view) = view {
             if self.split.end_child().as_ref() == Some(view.upcast_ref()) {
@@ -956,11 +1055,13 @@ impl Browser {
                     .borrow_mut()
                     .tabs
                     .set_title(id, page.map(|p| p.title()).unwrap_or_default());
-                let panel = self.panel(page);
+                let panel = self.internal_page(page);
                 self.stack.add_named(&panel, Some("internal"));
                 self.stack.set_visible_child(&panel);
                 if page.is_none() {
                     self.focus_address();
+                } else if panel.is::<WebView>() {
+                    panel.grab_focus();
                 }
             }
         }
@@ -985,6 +1086,7 @@ impl Browser {
                 .and_then(|(_, v)| v.network_session());
             existing.unwrap_or_else(|| {
                 let session = engine::session(None).expect("ephemeral session");
+                engine::tracking(&session, settings::TrackingLevel::Strict);
                 session.connect_download_started(|_, d| d.cancel());
                 session
             })
@@ -993,6 +1095,7 @@ impl Browser {
         };
         let content = webkit6::UserContentManager::new();
         self.shared.configure_content(&content, private);
+        self.shared.configure_site(&content, private, &url);
         let view = WebView::builder()
             .network_session(&network)
             .user_content_manager(&content)
@@ -1005,16 +1108,52 @@ impl Browser {
             settings.set_enable_fullscreen(true);
             settings.set_enable_media_stream(true);
             settings.set_enable_webrtc(true);
+            settings.set_javascript_can_open_windows_automatically(
+                !private && !self.shared.profile.is_guest(),
+            );
             settings.set_allow_file_access_from_file_urls(false);
             settings.set_allow_universal_access_from_file_urls(false);
         }
         let weak = Rc::downgrade(self);
         self.permissions(id, &view);
+        self.observe_blocks(id, &view);
+        if !private && !self.shared.profile.is_guest() {
+            self.connect_forms(id, &content, &view)
+        }
+        view.connect_favicon_notify(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |v| {
+                let icon = v
+                    .favicon()
+                    .and_then(|texture| gdk::pixbuf_get_from_texture(&texture))
+                    .and_then(|image| {
+                        image.scale_simple(32, 32, gtk::gdk_pixbuf::InterpType::Bilinear)
+                    })
+                    .and_then(|image| image.save_to_bufferv("png", &[]).ok());
+                if let Some(bytes) = icon {
+                    if !private
+                        && !w.shared.profile.is_guest()
+                        && let Some(url) = v.uri().as_deref().and_then(engine::web_url)
+                        && let Some(host) = url.host_str()
+                    {
+                        crate::favicon::remember_in_background(host, bytes.clone());
+                    }
+                    w.icons.borrow_mut().insert(id, bytes);
+                } else {
+                    w.icons.borrow_mut().remove(&id);
+                }
+                w.refresh_controls();
+            }
+        ));
         engine::restrict(
             &view,
             url.starts_with("file:").then(|| url.clone()),
-            move |url| {
+            move |v, url, gesture| {
                 if let Some(w) = weak.upgrade() {
+                    if !gesture && !w.popup_allowed(id, v) {
+                        return;
+                    }
                     w.new_tab(private);
                     w.navigate(url)
                 }
@@ -1031,6 +1170,7 @@ impl Browser {
                     return;
                 }
                 if event == LoadEvent::Started {
+                    w.blocks.borrow_mut().remove(&id);
                     failed.set(false)
                 }
                 if event == LoadEvent::Committed || event == LoadEvent::Finished {
@@ -1071,6 +1211,7 @@ impl Browser {
                                         .filter(|t| t.url.as_deref() == Some(&uri))
                                         .map(|t| t.title.clone())
                                         .unwrap_or_default();
+                                    w.shared.recent.borrow_mut().record(url.as_str(), &title);
                                     history_retention::after_visit(
                                         &w.shared.profile.history_file(),
                                     );
@@ -1098,6 +1239,10 @@ impl Browser {
             #[weak(rename_to=w)]
             self,
             move |v| {
+                if let Some(manager) = v.user_content_manager() {
+                    w.shared
+                        .configure_site(&manager, private, &v.uri().unwrap_or_default())
+                }
                 if !v.is_loading() {
                     w.page_changed(id, v)
                 }
@@ -1182,7 +1327,11 @@ impl Browser {
         ));
         self.views.borrow_mut().insert(id, view.clone());
         self.stack.add_child(&view);
-        view.load_uri(&url);
+        if let Some(form) = self.pending_post.take() {
+            view.load_html(&form, None)
+        } else {
+            view.load_uri(&url);
+        }
         Some(view)
     }
 
@@ -1206,8 +1355,8 @@ impl Browser {
     }
 
     fn fullscreen(&self, on: bool) {
-        self.toolbar.set_visible(!on);
-        self.strip.set_visible(!on);
+        self.header.set_visible(!on);
+        self.tab_host.set_visible(!on);
         if on {
             self.window.fullscreen()
         } else {
@@ -1247,6 +1396,7 @@ impl Browser {
     }
 
     fn action(self: &Rc<Self>, key: &str) {
+        self.refresh_controls();
         let id = self.active();
         let view = self.view();
         match key {
@@ -1317,6 +1467,7 @@ impl Browser {
                     self.navigate(url);
                 }
             }
+            "bookmark" if self.shared.ui.is_some() => self.address_dialog(false),
             "bookmark" => {
                 if let Some(url) = engine::web_url(&self.url()) {
                     let title = self.model.borrow().tabs.get(id).unwrap().title.clone();
@@ -1325,7 +1476,14 @@ impl Browser {
                         url.as_str(),
                         &title,
                     ) {
-                        Ok(()) => self.message("Bookmark saved"),
+                        Ok(()) => {
+                            if let Ok(store) =
+                                crate::bookmarks::BookmarkStore::load(self.shared.profile.root())
+                            {
+                                self.shared.bookmarks.replace(store);
+                            }
+                            self.message("Bookmark saved")
+                        }
                         Err(e) => self.message(&e.to_string()),
                     }
                 } else {
@@ -1425,6 +1583,10 @@ impl Browser {
         let alt = mods.contains(gdk::ModifierType::ALT_MASK);
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         let key = key.to_lower();
+        if key == K::Escape && self.popup.borrow().is_some() {
+            self.close_popup();
+            return Propagation::Stop;
+        }
         let command = match key {
             K::F11 => "fullscreen",
             K::F12 => "inspect",
@@ -1503,9 +1665,11 @@ impl Browser {
 impl Shared {
     fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
         content.remove_all_scripts();
-        content.remove_all_filters();
-        if let Some(filter) = &self.filters.borrow()[usize::from(private)] {
-            content.add_filter(filter);
+        if !private
+            && !self.profile.is_guest()
+            && crate::passwords::PasswordStore::login_events_available()
+        {
+            autofill::inject(content);
         }
         if let Some(script) = spoiler::script_for(&self.settings.borrow().spoiler, private, None) {
             content.add_script(&webkit6::UserScript::new(

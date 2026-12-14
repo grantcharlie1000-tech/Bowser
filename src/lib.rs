@@ -1,9 +1,7 @@
 pub mod agent;
 #[cfg(windows)]
 pub mod app;
-#[cfg(windows)]
 pub mod backup; // password-encrypted export and restore of a profile (docs/design/backup.md)
-#[cfg(windows)]
 pub mod autofill; // addresses, cards and the in-page field detector for form autofill
 pub mod background_write; // small files replaced on a writer thread, never on the UI thread
 pub mod blocker;
@@ -55,7 +53,6 @@ pub mod page_tools; // capture, spatial navigation, reader defaults, zoom scope,
 #[cfg(windows)]
 pub mod capture; // page capture: CDP requests, image stitching, files, clipboard (T7)
 pub mod notes_book; // notes: folders, sort, markdown, export and import (T7)
-#[cfg(windows)]
 pub mod passwords;
 pub mod performance;
 pub mod permissions;
@@ -73,15 +70,14 @@ pub mod self_install; // a downloaded release build moves itself into the instal
 pub mod session;
 pub mod settings;
 pub mod settings_privacy; // blocker level, history retention, website appearance, private theme (T3)
-#[cfg(windows)]
 pub mod browsing_data; // Delete Browsing Data: kinds, ranges and the plan (T3)
+mod history_model;
 pub mod history_retention; // drops visits older than the retention setting (T3)
 pub mod website_look; // the colour scheme sites are told, and forced dark mode (T3)
 pub mod layout_prefs; // bar positions, presets, density, UI zoom (T6)
 pub mod window_prefs; // window appearance and panel options (T9)
 pub mod panel_prefs; // per-web-panel zoom, mute, reload, width, notifications and removed panels (T9)
 pub mod shortcuts;
-#[cfg(windows)]
 pub mod sidebar;
 pub mod site_prefs;
 pub mod site_security;

@@ -664,6 +664,40 @@ pub fn apply_settings_text(settings: &mut Settings, text: &str) -> bool {
     ].iter().all(|key| seen.contains(key))
 }
 
+/// --- profiles --- the profile manager's rows, and this window's profile with each avatar and
+/// colour. A guest window lists the profiles but none of them is its own.
+pub fn profile_rows(current: Option<&crate::profile::Profile>) -> ProfileList {
+    use crate::profile::{ACCENTS, AVATARS};
+    let Some(app_data) = crate::profile::app_data_dir() else { return ProfileList::default() };
+    let summaries = crate::profile::summaries(&app_data);
+    let me = summaries.iter().find(|summary| current.is_some_and(|profile| profile.is_listed_as(&summary.id)));
+    let with = |change: &dyn Fn(&mut crate::profile::ProfileMetadata)| {
+        let mut metadata = me.map(|me| me.metadata.clone()).unwrap_or_default();
+        change(&mut metadata);
+        metadata
+    };
+    let (avatars, accents) = match me {
+        Some(me) => (
+            AVATARS.iter().map(|avatar| with(&|m| m.avatar = (*avatar).to_owned()).avatar_glyph(&me.display_name)).collect(),
+            ACCENTS.iter().map(|accent| crate::chrome_host::css_colour(with(&|m| m.accent = (*accent).to_owned()).accent_colour())).collect(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let rows = summaries
+        .iter()
+        .map(|summary| ProfileRow {
+            current: current.is_some_and(|profile| profile.is_listed_as(&summary.id)),
+            glyph: summary.avatar_glyph(),
+            colour: crate::chrome_host::css_colour(summary.metadata.accent_colour()),
+            avatar: summary.metadata.avatar.clone(),
+            accent: summary.metadata.accent.clone(),
+            name: summary.display_name.clone(),
+            id: summary.id.clone(),
+        })
+        .collect();
+    ProfileList { rows, avatars, accents }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

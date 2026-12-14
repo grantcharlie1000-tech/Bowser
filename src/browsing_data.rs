@@ -2,7 +2,46 @@
 //! choice into work. Pure: the kinds, the ranges, the checks (saved passwords are never deleted
 //! unless the choice says so explicitly) and the words. Running the plan is `app::privacy`.
 
-use crate::engine::{BrowsingDataKind, BrowsingDataRange};
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BrowsingDataKind {
+    SiteData,
+    Cache,
+    History,
+    // --- Delete Browsing Data (thread T3) ---
+    /// Cookies alone.
+    Cookies,
+    /// Local storage, IndexedDB and the other DOM storage, service workers and cache storage.
+    Storage,
+    /// Form autofill entries (names, addresses and the like) the browser engine saved.
+    Autofill,
+    /// The engine's per-site settings (its own saved permissions and content settings).
+    SiteSettings,
+    // --- end Delete Browsing Data ---
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BrowsingDataRange {
+    LastHour,
+    LastDay,
+    LastSevenDays,
+    // --- Delete Browsing Data (thread T3) ---
+    LastFourWeeks,
+    // --- end Delete Browsing Data ---
+    AllTime,
+}
+
+impl BrowsingDataRange {
+    /// How far back the range reaches, in seconds, or `None` for everything.
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            Self::LastHour => Some(60 * 60),
+            Self::LastDay => Some(24 * 60 * 60),
+            Self::LastSevenDays => Some(7 * 24 * 60 * 60),
+            Self::LastFourWeeks => Some(28 * 24 * 60 * 60),
+            Self::AllTime => None,
+        }
+    }
+}
 
 /// What can be deleted, in the order the dialog lists it. The index is the kind's bit in a
 /// [`Selection`] on the wire.

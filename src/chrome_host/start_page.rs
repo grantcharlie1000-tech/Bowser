@@ -56,7 +56,14 @@ pub struct Snapshot<'a> {
 
 /// The snapshot, with cached favicons from the profile's favicon cache.
 pub fn snapshot_json(s: &Snapshot<'_>) -> String {
-    snapshot_json_with(s, crate::bookmark_icons::start_icon_png)
+    snapshot_json_with(s, start_icon_png)
+}
+
+pub(crate) fn start_icon_png(host: &str) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    return crate::bookmark_icons::start_icon_png(host);
+    #[cfg(not(windows))]
+    crate::favicon::load_favicon_bytes(host).ok().flatten()
 }
 
 /// [`snapshot_json`] with an injectable favicon lookup (host to cached PNG bytes).

@@ -144,16 +144,14 @@ fn load_for_page(paths: &Paths) -> (Loaded, bool) {
 
 /// Matches favicon.rs's normalized host/SHA-256 filename, without scanning the profile cache.
 fn favicon_path(host: &str) -> Option<PathBuf> {
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    let digest = crate::updater::sha256(host.as_bytes()).ok()?;
-    Some(Path::new("favicons").join(format!("{}.ico", crate::updater::hex_encode(&digest))))
+    Some(Path::new("favicons").join(crate::favicon::cache_file_name(host)?))
 }
 
 /// Builds the page for `settings`, showing folder `requested` (or the group the settings name).
 /// `paths` is `None` for a window with no profile folder (a guest): empty dials, default widgets.
 pub fn page(paths: Option<&Paths>, guest: bool, settings: &StartSettings, requested: Option<u64>, ack: Ack) -> Page {
     // Cached icons are often ICO files or large PNGs: re-encoded for the round shortcuts, not dropped.
-    page_with(paths, guest, settings, requested, ack, crate::bookmark_icons::start_icon_png)
+    page_with(paths, guest, settings, requested, ack, wire::start_icon_png)
 }
 
 /// [`page`] with an injectable favicon lookup.

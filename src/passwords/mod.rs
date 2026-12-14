@@ -1,4 +1,4 @@
-//! Local, DPAPI-protected password storage and import planning.
+//! Local, encrypted password storage and import planning.
 
 use std::{
     fmt, fs,
@@ -244,7 +244,10 @@ impl fmt::Display for PasswordError {
             Self::TooManyRows => "Password CSV exceeds the row limit",
             Self::InvalidStore => "Password vault is invalid",
             Self::Io => "Password vault could not be accessed",
+            #[cfg(windows)]
             Self::Protection => "Windows user protection failed",
+            #[cfg(not(windows))]
+            Self::Protection => "Cannot unlock the vault. Install libsecret-tools and unlock the desktop keyring.",
             Self::Disabled => "Password storage is unavailable in this profile",
             Self::InsecureOrigin => "Passwords require HTTPS, except on localhost",
             Self::Duplicate => "That password entry already exists",
@@ -306,7 +309,7 @@ impl PasswordStore {
         if encrypted.len() > MAX_STORE_BYTES {
             return Err(PasswordError::InvalidStore);
         }
-        let plain = Zeroizing::new(dpapi_unprotect(&encrypted)?);
+        let plain = Zeroizing::new(unprotect(&encrypted)?);
         let (records, never_sites) = decode_store(&plain)?;
         Ok(Self {
             path,
@@ -775,20 +778,26 @@ pub(crate) fn read_protected(path: &std::path::Path, max: usize) -> Result<Optio
     if encrypted.len() > max {
         return Err(PasswordError::InvalidStore);
     }
-    Ok(Some(Zeroizing::new(dpapi_unprotect(&encrypted)?)))
+    Ok(Some(Zeroizing::new(unprotect(&encrypted)?)))
 }
 
-/// Encrypts `plain` for the current Windows user and replaces `path` atomically (write a sibling
+/// Encrypts `plain` for the current user and replaces `path` atomically (write a sibling
 /// temp file, flush it, then swap it in), so a crash never leaves half a file.
 pub(crate) fn write_protected(path: &std::path::Path, plain: &[u8]) -> Result<(), PasswordError> {
+    #[cfg(windows)]
     let encrypted = dpapi_protect(plain)?;
+    #[cfg(target_os="linux")]
+    let encrypted = linux::protect(path,plain)?;
     let parent = path.parent().ok_or(PasswordError::Io)?;
     fs::create_dir_all(parent)?;
     let leaf = path.file_name().and_then(|name| name.to_str()).unwrap_or("Vault.dat");
     let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let temp = parent.join(format!(".{leaf}.{}.{}.tmp", std::process::id(), sequence));
     let result = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.write(true).create_new(true).open(&temp)?;
         file.write_all(&encrypted)?;
         file.sync_all()?;
         drop(file);
@@ -1236,11 +1245,7 @@ pub fn generate_password(length: usize, charset: &[u8]) -> Result<SecretString, 
     generate_password_with(length, charset)
 }
 
-#[cfg(windows)]
 fn generate_password_with(length: usize, charset: &[u8]) -> Result<SecretString, PasswordError> {
-    use windows::Win32::Security::Cryptography::{
-        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
-    };
     let accepted_below = 256 / charset.len() * charset.len();
     let mut output = Zeroizing::new(String::with_capacity(length));
     let mut bytes = [0u8; 64];
@@ -1248,7 +1253,7 @@ fn generate_password_with(length: usize, charset: &[u8]) -> Result<SecretString,
         let remaining = length - output.len();
         let chunk_len = remaining.min(bytes.len());
         let chunk = &mut bytes[..chunk_len];
-        if unsafe { BCryptGenRandom(None, chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.0 < 0 {
+        if !random_bytes(chunk) {
             bytes.zeroize();
             return Err(PasswordError::Protection);
         }
@@ -1265,10 +1270,18 @@ fn generate_password_with(length: usize, charset: &[u8]) -> Result<SecretString,
     Ok(SecretString::new(std::mem::take(&mut *output)))
 }
 
-#[cfg(not(windows))]
-fn generate_password_with(_length: usize, _charset: &[u8]) -> Result<SecretString, PasswordError> {
-    Err(PasswordError::Protection)
+#[cfg(windows)]
+fn random_bytes(bytes:&mut [u8]) -> bool {
+    use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
+    unsafe { BCryptGenRandom(None, bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG).0 >= 0 }
 }
+
+#[cfg(target_os="linux")]
+fn random_bytes(bytes:&mut [u8]) -> bool {
+    use ring::rand::{SecureRandom, SystemRandom};
+    SystemRandom::new().fill(bytes).is_ok()
+}
+
 fn classify<'a>(candidate: &Record, existing: impl Iterator<Item = &'a Record>) -> Classification {
     let matches = existing
         .filter(|r| r.url == candidate.url && r.username == candidate.username)
@@ -1550,7 +1563,7 @@ fn dpapi_protect(input: &[u8]) -> Result<Vec<u8>, PasswordError> {
     Ok(bytes)
 }
 #[cfg(windows)]
-fn dpapi_unprotect(input: &[u8]) -> Result<Vec<u8>, PasswordError> {
+fn unprotect(input: &[u8]) -> Result<Vec<u8>, PasswordError> {
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
     };
@@ -1582,14 +1595,10 @@ fn dpapi_unprotect(input: &[u8]) -> Result<Vec<u8>, PasswordError> {
     };
     Ok(bytes)
 }
-#[cfg(not(windows))]
-fn dpapi_protect(_: &[u8]) -> Result<Vec<u8>, PasswordError> {
-    Err(PasswordError::Protection)
-}
-#[cfg(not(windows))]
-fn dpapi_unprotect(_: &[u8]) -> Result<Vec<u8>, PasswordError> {
-    Err(PasswordError::Protection)
-}
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::unprotect;
 
 #[cfg(test)]
 mod tests {
@@ -1821,7 +1830,6 @@ mod tests {
         assert_eq!(p.rows()[5].classification, Classification::Reject);
         assert_eq!(p.rows()[6].classification, Classification::Reject);
     }
-    #[cfg(windows)]
     #[test]
     fn vault_crud_search_and_reveal_are_explicit_and_persisted() {
         let root = temp_vault_root();
@@ -1882,7 +1890,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(windows)]
     #[test]
     fn delete_all_removes_every_login_on_disk_and_keeps_the_never_save_sites() {
         let root = temp_vault_root();
@@ -1923,7 +1930,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn only_localhost_can_use_http_and_never_sites_survive_vault_roundtrip() {
         let root = temp_vault_root();
@@ -1986,7 +1992,7 @@ mod tests {
                 "synthetic-updated-secret",
             )
             .unwrap();
-        let plain = Zeroizing::new(dpapi_unprotect(&fs::read(&path).unwrap()).unwrap());
+        let plain = Zeroizing::new(unprotect(&fs::read(&path).unwrap()).unwrap());
         assert_eq!(
             u32::from_le_bytes(plain[8..12].try_into().unwrap()),
             VERSION
@@ -2183,7 +2189,7 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    fn temp_vault_root() -> PathBuf {
+    pub(super) fn temp_vault_root() -> PathBuf {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

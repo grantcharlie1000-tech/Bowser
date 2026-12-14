@@ -211,9 +211,8 @@ fn store_favicon_in(dir: &std::path::Path, host: &str, bytes: &[u8]) -> io::Resu
             "favicon exceeds size limit",
         ));
     }
-    let host = normalized_host(host)
+    let name = cache_file_name(host)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid favicon host"))?;
-    let name = format!("{}.ico", hex(&sha256(host.as_bytes())));
     let path = dir.join(&name);
     // The same bytes again (every page load of a web app reports its icon): no rewrite, and no scan
     // of the cache folder, whose file count cannot have changed.
@@ -261,15 +260,20 @@ fn file_holds(path: &std::path::Path, bytes: &[u8]) -> bool {
     }
 }
 
+pub(crate) fn cache_file_name(host: &str) -> Option<String> {
+    let host = normalized_host(host)?;
+    Some(format!("{}.ico", hex(&sha256(host.as_bytes()))))
+}
+
 pub fn load_favicon_bytes(host: &str) -> io::Result<Option<Vec<u8>>> {
     load_favicon_bytes_in(&favicon_dir()?, host)
 }
 
 fn load_favicon_bytes_in(dir: &std::path::Path, host: &str) -> io::Result<Option<Vec<u8>>> {
-    let Some(host) = normalized_host(host) else {
+    let Some(name) = cache_file_name(host) else {
         return Ok(None);
     };
-    let path = dir.join(format!("{}.ico", hex(&sha256(host.as_bytes()))));
+    let path = dir.join(name);
     match fs::metadata(&path) {
         Ok(m) if m.len() as usize <= MAX_FAVICON_FILE_BYTES => {
             let (len, modified) = (m.len(), m.modified().ok());

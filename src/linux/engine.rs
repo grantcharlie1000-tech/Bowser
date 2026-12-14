@@ -28,6 +28,9 @@ pub fn session(dir: Option<&Path>) -> Result<NetworkSession, String> {
     } else {
         NetworkSession::new_ephemeral()
     };
+    if let Some(manager) = session.website_data_manager() {
+        manager.set_favicons_enabled(true);
+    }
     session.set_itp_enabled(true);
     session.set_persistent_credential_storage_enabled(false);
     Ok(session)
@@ -42,10 +45,14 @@ pub fn web_url(text: &str) -> Option<Url> {
     })
 }
 
-pub fn restrict(view: &WebView, initial_file: Option<String>, open: impl Fn(Url) + 'static) {
+pub fn restrict(
+    view: &WebView,
+    initial_file: Option<String>,
+    open: impl Fn(&WebView, Url, bool) + 'static,
+) {
     // Only the file the user launched can be read. Website links cannot open local files.
     let initial_file = std::cell::Cell::new(initial_file);
-    view.connect_decide_policy(move |_, decision, kind| {
+    view.connect_decide_policy(move |view, decision, kind| {
         let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() else {
             return false;
         };
@@ -55,10 +62,8 @@ pub fn restrict(view: &WebView, initial_file: Option<String>, open: impl Fn(Url)
             let local = initial_file.take().as_deref() == Some(uri.as_str());
             let url = web_url(&uri);
             if kind == PolicyDecisionType::NewWindowAction || action.mouse_button() == 2 {
-                if action.is_user_gesture()
-                    && let Some(url) = url
-                {
-                    open(url);
+                if let Some(url) = url {
+                    open(view, url, action.is_user_gesture());
                 }
             } else if url.is_some() || uri == "about:blank" || uri.starts_with("blob:") || local {
                 return false;
@@ -67,4 +72,13 @@ pub fn restrict(view: &WebView, initial_file: Option<String>, open: impl Fn(Url)
         decision.ignore();
         true
     });
+}
+
+pub fn tracking(session: &NetworkSession, level: crate::settings::TrackingLevel) {
+    if let Some(cookies) = session.cookie_manager() {
+        cookies.set_accept_policy(match level {
+            crate::settings::TrackingLevel::Strict => webkit6::CookieAcceptPolicy::NoThirdParty,
+            crate::settings::TrackingLevel::Balanced => webkit6::CookieAcceptPolicy::Always,
+        });
+    }
 }

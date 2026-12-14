@@ -31,7 +31,7 @@ use crate::{
     bookmark_extras::Extras,
     bookmarks::{BookmarkKind, BookmarkStore},
     chrome_host::{
-        address_page::{self, DialogAction, Folder},
+        address_page::{self, DialogAction},
         host::{Accel, AccelHandler, ChromeEnv, ChromeHost, View},
         protocol::{self, Command, PanelType},
     },
@@ -324,63 +324,7 @@ fn send_current(runtime: &Rc<RefCell<Runtime>>) {
     }
 }
 
-/// The folders the bookmark dialog offers, under its two roots: the bar's folders (the dialog lists
-/// "Bookmarks bar" itself as `0`) one step in, then "Other bookmarks" (its id, or
-/// [`crate::bookmarks::OTHER_WIRE`] before it exists, which saving into makes) and its folders.
-pub(crate) fn dialog_folders(store: &BookmarkStore) -> Vec<Folder> {
-    let other = store.other();
-    let mut out: Vec<Folder> = folders_of(store)
-        .into_iter()
-        .filter(|folder| Some(folder.id) != other)
-        .map(|folder| Folder { depth: folder.depth + 1, ..folder })
-        .collect();
-    // Folders inside Other bookmarks were listed under it by `folders_of`: take them out again.
-    let inside_other: Vec<u64> = match other {
-        Some(id) => {
-            let mut ids = vec![id];
-            let mut at = 0;
-            while at < ids.len() {
-                let parent = ids[at];
-                ids.extend(store.items().iter().filter(|i| i.parent == Some(parent) && i.kind == BookmarkKind::Folder).map(|i| i.id));
-                at += 1;
-            }
-            ids
-        }
-        None => Vec::new(),
-    };
-    out.retain(|folder| !inside_other.contains(&folder.id));
-    let mut tail = vec![Folder { id: store.other_wire(), title: crate::bookmarks::OTHER_TITLE.to_owned(), depth: 0 }];
-    if let Some(id) = other {
-        fn walk(store: &BookmarkStore, parent: u64, depth: u32, out: &mut Vec<Folder>) {
-            for item in store.children(Some(parent)) {
-                if item.kind == BookmarkKind::Folder && out.len() < address_page::MAX_FOLDERS / 2 && depth <= 16 {
-                    out.push(Folder { id: item.id, title: item.title.clone(), depth });
-                    walk(store, item.id, depth + 1, out);
-                }
-            }
-        }
-        walk(store, id, 1, &mut tail);
-    }
-    // Other bookmarks always has its place, however many folders the bar holds.
-    out.truncate(address_page::MAX_FOLDERS - tail.len());
-    out.extend(tail);
-    out
-}
-
-/// Every folder of `store`, in tree order with its depth.
-pub(crate) fn folders_of(store: &BookmarkStore) -> Vec<Folder> {
-    fn walk(store: &BookmarkStore, parent: Option<u64>, depth: u32, out: &mut Vec<Folder>) {
-        for item in store.children(parent) {
-            if matches!(item.kind, BookmarkKind::Folder) && out.len() < address_page::MAX_FOLDERS {
-                out.push(Folder { id: item.id, title: item.title.clone(), depth });
-                walk(store, Some(item.id), depth + 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(store, None, 0, &mut out);
-    out
-}
+pub(crate) use address_page::{dialog_folders,folders_of};
 
 fn run(runtime: &Rc<RefCell<Runtime>>, action: DialogAction) {
     let (app, owner, window, page) = {
@@ -416,38 +360,8 @@ fn run(runtime: &Rc<RefCell<Runtime>>, action: DialogAction) {
 
 /// Saves (adds or updates) the bookmark for `url` with the dialog's fields.
 fn save_bookmark(app: &AppRef, owner: HWND, url: &str, name: &str, folder: u64, nickname: &str, description: &str) -> Result<(), String> {
-    let profile = crate::profile::active().map_err(|_| "The profile is not ready.".to_owned())?;
-    if !crate::productivity::profile_allows_productivity(&profile) {
-        return Err("Bookmarks are not saved in a guest session.".to_owned());
-    }
-    let mut store = BookmarkStore::load(profile.root()).map_err(|error| format!("Bookmarks could not be loaded: {error}"))?;
-    let mut extras = Extras::load_for_change(profile.root()).map_err(|error| format!("Bookmark details could not be loaded: {error}"))?;
-    extras.prune(&store);
-    let before = store.clone();
-    let parent = store.resolve_parent(folder).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
-    let existing = store.find_url(url).map(|item| (item.id, item.parent));
-    // The nickname is checked before anything is written.
-    let id = match existing {
-        Some((id, was_in)) => {
-            extras.set(id, nickname, description)?;
-            store.update_bookmark(id, name, url).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
-            // Only a change of folder moves it (to the end of the new one); a rename keeps its place.
-            if was_in != parent {
-                let at = store.children(parent).len();
-                store.move_item(id, parent, at).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
-            }
-            id
-        }
-        None => {
-            let id = store.add_bookmark(parent, name, url).map_err(|error| crate::chrome_host::panels::bookmarks::explain(&before, &error, url))?;
-            extras.set(id, nickname, description)?;
-            id
-        }
-    };
-    store.set_last_folder(parent);
-    store.save(profile.root()).map_err(|error| format!("Bookmark could not be saved: {error}"))?;
-    extras.save(profile.root()).map_err(|error| format!("Bookmark details could not be saved: {error}"))?;
-    let _ = (app, id);
+    crate::bookmark_extras::save_bookmark(url,name,folder,nickname,description)?;
+    let _ = app;
     super::post(owner, super::WM_RAIL_CHANGED, WPARAM(0), LPARAM(0));
     Ok(())
 }

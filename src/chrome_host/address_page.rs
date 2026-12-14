@@ -471,6 +471,66 @@ pub fn dialog_command(f: &PanelFields) -> Option<DialogAction> {
     }
 }
 
+/// Every folder of `store`, in tree order with its depth.
+/// The folders the bookmark dialog offers, under its two roots: the bar's folders (the dialog lists
+/// "Bookmarks bar" itself as `0`) one step in, then "Other bookmarks" (its id, or
+/// [`crate::bookmarks::OTHER_WIRE`] before it exists, which saving into makes) and its folders.
+pub(crate) fn dialog_folders(store: &crate::bookmarks::BookmarkStore) -> Vec<Folder> {
+    use crate::bookmarks::{BookmarkKind,BookmarkStore};
+    let other = store.other();
+    let mut out: Vec<Folder> = folders_of(store)
+        .into_iter()
+        .filter(|folder| Some(folder.id) != other)
+        .map(|folder| Folder { depth: folder.depth + 1, ..folder })
+        .collect();
+    // Folders inside Other bookmarks were listed under it by `folders_of`: take them out again.
+    let inside_other: Vec<u64> = match other {
+        Some(id) => {
+            let mut ids = vec![id];
+            let mut at = 0;
+            while at < ids.len() {
+                let parent = ids[at];
+                ids.extend(store.items().iter().filter(|i| i.parent == Some(parent) && i.kind == BookmarkKind::Folder).map(|i| i.id));
+                at += 1;
+            }
+            ids
+        }
+        None => Vec::new(),
+    };
+    out.retain(|folder| !inside_other.contains(&folder.id));
+    let mut tail = vec![Folder { id: store.other_wire(), title: crate::bookmarks::OTHER_TITLE.to_owned(), depth: 0 }];
+    if let Some(id) = other {
+        fn walk(store: &BookmarkStore, parent: u64, depth: u32, out: &mut Vec<Folder>) {
+            for item in store.children(Some(parent)) {
+                if item.kind == BookmarkKind::Folder && out.len() < MAX_FOLDERS / 2 && depth <= 16 {
+                    out.push(Folder { id: item.id, title: item.title.clone(), depth });
+                    walk(store, item.id, depth + 1, out);
+                }
+            }
+        }
+        walk(store, id, 1, &mut tail);
+    }
+    // Other bookmarks always has its place, however many folders the bar holds.
+    out.truncate(MAX_FOLDERS - tail.len());
+    out.extend(tail);
+    out
+}
+
+pub fn folders_of(store: &crate::bookmarks::BookmarkStore) -> Vec<Folder> {
+    use crate::bookmarks::{BookmarkKind, BookmarkStore};
+    fn walk(store: &BookmarkStore, parent: Option<u64>, depth: u32, out: &mut Vec<Folder>) {
+        for item in store.children(parent) {
+            if matches!(item.kind, BookmarkKind::Folder) && out.len() < MAX_FOLDERS {
+                out.push(Folder { id: item.id, title: item.title.clone(), depth });
+                walk(store, Some(item.id), depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(store, None, 0, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
