@@ -1,5 +1,5 @@
 //! Keep store credentials, redirects, accepted hashes and package identity
-//! under the same rules on both platforms. Each hop pins a public address.
+//! under the same rules on both platforms. Check each hop before using the Linux transport.
 use super::*;
 use crate::{
     blocker::fetch::{self, Deadline},

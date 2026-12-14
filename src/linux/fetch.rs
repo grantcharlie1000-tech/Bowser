@@ -1,5 +1,5 @@
 //! Filter lists, suggestions, feeds, translation and extension packages.
-//! Check and pin each hop separately, including redirects. No cookies or user curl options.
+//! Validate each hop separately, including redirects. No cookies or user curl options.
 use crate::blocker::fetch::{self, Deadline, FetchError};
 use std::{
     io::{Read, Write},
@@ -67,6 +67,26 @@ pub(crate) fn store_get(
     send(url, limit, deadline, None, Some(headers))
 }
 
+fn proxy_allowed(url: &url::Url, form: bool, store: bool) -> bool {
+    if url.scheme() != "https" || url.port().is_some() {
+        return false;
+    }
+    let host = url.host_str().unwrap_or_default();
+    if form {
+        return host == crate::translate::google::HOST;
+    }
+    if store {
+        return matches!(
+            host,
+            "clients2.google.com" | "clients2.googleusercontent.com" | "edge.microsoft.com"
+        );
+    }
+    matches!(
+        host,
+        "api.frankfurter.dev" | "suggestqueries.google.com" | "api.bing.com" | "search.brave.com"
+    )
+}
+
 fn send(
     url: &url::Url,
     limit: usize,
@@ -108,12 +128,16 @@ fn send(
     }
     let time = deadline.remaining()?.as_secs().max(1).to_string();
     let mut command = Command::new("/usr/bin/curl");
+    command.arg("-q");
+    // Only fixed public service hosts may use the desktop's HTTPS proxy.
+    // All arbitrary feeds, lists, custom searches and redirect targets must
+    // connect directly to their checked address.
+    if !proxy_allowed(url, form.is_some(), store.is_some()) {
+        command.args(["--noproxy", "*"]);
+    }
     command.args([
-        "-q",
         "--silent",
         "--globoff",
-        "--noproxy",
-        "*",
         "--proto",
         proto,
         "--max-redirs",
@@ -187,4 +211,44 @@ fn send(
         redirect,
         body: data,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn proxy_is_limited_to_expected_https_service_and_request() {
+        let allowed =
+            |text: &str, form, store| proxy_allowed(&url::Url::parse(text).unwrap(), form, store);
+        let google = format!(
+            "https://{}/translate_a/single",
+            crate::translate::google::HOST
+        );
+        assert!(allowed(&google, true, false));
+        assert!(!allowed(&google, false, false));
+        assert!(allowed(
+            "https://clients2.googleusercontent.com/file",
+            false,
+            true
+        ));
+        assert!(!allowed(
+            "https://clients2.googleusercontent.com/file",
+            false,
+            false
+        ));
+        assert!(allowed("https://api.frankfurter.dev/", false, false));
+        for text in [
+            "http://clients2.google.com/",
+            "https://clients2.google.com:8443/",
+            "https://clients2.google.com.evil.example/",
+            "https://clients2.google.com@localhost/",
+            "https://127.0.0.1/",
+            "https://lists.example.org/",
+            "https://example.net/?q=search.brave.com",
+        ] {
+            for (form, store) in [(false, false), (true, false), (false, true)] {
+                assert!(!allowed(text, form, store), "{text}");
+            }
+        }
+    }
 }
