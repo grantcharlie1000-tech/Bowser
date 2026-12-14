@@ -1226,9 +1226,9 @@ def app_test(root, base):
 
     def launch(proc, muted=False):
         wid = window(proc, "Panel 1")
-        accessible("Menu", "combo box")
-        time.sleep(0.6)
-        press_control("Menu", "combo box")
+        # Menu must be usable as soon as WebKit exposes it to AT-SPI.
+        x, y = accessible("Menu", "combo box")
+        xdo("mousemove", str(x), str(y), "click", "1")
         press_control("Web apps", "menu item")
         press_control("Mailbox", "menu item")
         accessible("Mailbox (4)" + (" · Muted" if muted else ""), "label")

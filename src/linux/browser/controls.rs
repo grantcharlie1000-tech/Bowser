@@ -355,6 +355,15 @@ impl Browser {
         self.toolbar.set_visible(false);
         self.strip.set_visible(false);
         self.chrome_layout(false);
+        for surface in [&c.toolbar, &c.tabs] {
+            surface.view.evaluate_javascript(
+                "document.documentElement.inert = false",
+                None,
+                None,
+                gio::Cancellable::NONE,
+                |_| {},
+            );
+        }
         self.refresh_controls();
         // Preserve typing when GTK has already accepted the first keystrokes.
         if edit {

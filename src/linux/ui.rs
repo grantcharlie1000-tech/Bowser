@@ -104,6 +104,17 @@ impl Context {
             &[],
             &[],
         ));
+        // WebKit exposes its own accessibility tree, even while the startup
+        // toolbar accepts input. Wait for both control documents before enabling them.
+        if matches!(uri, assets::START_URL | assets::TABS_START_URL) {
+            manager.add_script(&UserScript::new(
+                "document.documentElement.inert = true",
+                UserContentInjectedFrames::TopFrame,
+                UserScriptInjectionTime::End,
+                &[],
+                &[],
+            ));
+        }
         if let Some(prefs) = WebViewExt::settings(&view) {
             prefs.set_enable_html5_local_storage(false);
             prefs.set_enable_media(false);
