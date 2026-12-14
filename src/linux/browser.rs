@@ -208,10 +208,12 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
     }
     if restart {
         use std::os::unix::process::CommandExt;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut command = std::process::Command::new(exe);
-        if let Some(name) = state.get().and_then(|s| s.profile.name()) {
-            command.arg("--profile").arg(name);
+        let mut command = state
+            .get()
+            .and_then(|s| profile::profile_command(&s.profile, false, []))
+            .ok_or("Cannot find Bowser to restart it.")?;
+        if options.dev {
+            command.arg("--dev");
         }
         return Err(format!("Cannot restart Bowser: {}", command.exec()));
     }
@@ -815,9 +817,25 @@ impl Browser {
             .unwrap_or_default()
     }
 
+    fn can_restart(&self) -> Result<gtk::Application, String> {
+        if !self.shared.active_downloads.borrow().is_empty()
+            || !self.shared.paused.borrow().is_empty()
+        {
+            return Err("Finish or cancel your downloads before restarting Bowser.".into());
+        }
+        self.window
+            .application()
+            .ok_or_else(|| "Bowser is closing.".into())
+    }
+
+    fn restart(&self, app: &gtk::Application) {
+        self.shared.restart.set(true);
+        app.quit();
+    }
+
     fn finish(&self) {
         if let Some(writer) = self.writer.take() {
-            if self.primary.get() {
+            if self.primary.get() || self.shared.restart.get() {
                 writer.finish(Some(self.snapshot()))
             } else {
                 writer.discard()

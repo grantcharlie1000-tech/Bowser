@@ -61,6 +61,14 @@ class Pages(http.server.BaseHTTPRequestHandler):
               const node=document.getElementById(location.hash.slice(1));
               if(node) getSelection().selectAllChildren(node);
               </script>"""
+        elif page == "/cookie":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            if "?" in self.path:
+                self.send_header("Set-Cookie", "test=BackupCookie; Path=/; Max-Age=3600; SameSite=Lax")
+                body = b"<title>Cookie stored</title>"
+            else:
+                body = b"<script>document.title=document.cookie.includes('test=BackupCookie')?'Cookie restored':'Missing cookie'</script>"
         elif page == "/login":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -521,6 +529,70 @@ def extension_test(root, base):
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
 
 
+def backup_round_trip(home, data, base, env):
+    backup = home / "fixture.backup"
+    password = "FixtureBackup912"
+
+    def controls(proc):
+        visit("bowser://settings/about")
+        window(proc, "Settings")
+        press_control("More About settings")
+        xdo("mousemove", "850", "595", "click", "--repeat", "9", "5")
+        accessible("Backup password")
+        time.sleep(0.5)
+
+    def file_name():
+        time.sleep(0.5)
+        key("ctrl+l", "ctrl+a")
+        xdo("type", "--delay", "5", "--", "x" + str(backup))
+        key("Home", "Delete", "End")
+        time.sleep(0.7)
+        key("Return")
+
+    with start("--data-dir", data, base + "/cookie?set", env=env) as proc:
+        window(proc, "Cookie stored")
+        controls(proc)
+        for label in ("Password", "Repeat password"):
+            press_control(label)
+            xdo("type", "--delay", "30", "--", password)
+        press_control("Export browsing data", "button")
+        window(proc, "Export encrypted backup")
+        file_name()
+        until(lambda: backup.exists() and backup.stat().st_size > 100, "encrypted export")
+        cipher = backup.read_bytes()
+        assert cipher.startswith(b"BWSRBAK1")
+        for value in (password.encode(), b"BowserTest", b"SyntheticSecretForFixture", b"BackupCookie"):
+            assert value not in cipher
+        key("ctrl+shift+w")
+
+    root = home / "Import"
+    destination = root / "Profiles" / "Test"
+    destination.mkdir(parents=True)
+    with start("--data-dir", root, "--profile", "Test", base + "/page.html", env=env) as proc:
+        window(proc, "Agent fixture")
+        controls(proc)
+        press_control("Backup password")
+        xdo("type", "--delay", "30", "--", password)
+        press_control("Import browsing data", "button")
+        window(proc, "Restore encrypted backup")
+        file_name()
+        prompt = window(proc, "Restore this backup?")
+        accessible("Restore and restart", "button")
+        g = dict(pair.split("=") for pair in xdo("getwindowgeometry", "--shell", prompt).splitlines())
+        xdo("mousemove", "--window", prompt, str(int(g["WIDTH"]) - 80), str(int(g["HEIGHT"]) - 20), "click", "1")
+        until(lambda: (destination / "Passwords.dat").is_file(), "new vault")
+        until(lambda: (destination / "history.txt").is_file() and not (destination / "restore-pending").exists(),
+              "automatic restart in the named profile")
+        assert "/cookie?set" in (destination / "history.txt").read_text()
+        assert not (root / "Passwords.dat").exists()
+        window(proc, "Bowser")
+        time.sleep(1.5)
+        visit(base + "/cookie")
+        window(proc, "Cookie restored")
+        key("ctrl+shift+w")
+    print("Encrypted backup, named profile restart, password import and cookie restore passed", flush=True)
+
+
 def vault_test(root, base):
     # Run a private Secret Service. Never use the desktop's own keyring.
     if not all(shutil.which(tool) for tool in ("secret-tool", "gnome-keyring-daemon", "dbus-daemon")):
@@ -578,6 +650,7 @@ def vault_test(root, base):
             window(proc, "Filled login")
             key("ctrl+shift+w")
         print("Secret Service encryption and password fill after restart passed", flush=True)
+        backup_round_trip(home, data, base, env)
     finally:
         bus.terminate()
         bus.wait(timeout=8)

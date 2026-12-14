@@ -1126,7 +1126,7 @@ fn launch_command() -> Option<std::process::Command> {
 /// whatever `last-profile.txt` says), opening `urls`. `new_window` starts a window of its own even
 /// when the profile is open; without it the addresses go to that profile's open window. A guest
 /// window's folder cannot be reopened, so a guest gets no `--profile`, as before.
-fn profile_command<'a>(
+pub(crate) fn profile_command<'a>(
     profile: &Profile,
     new_window: bool,
     urls: impl IntoIterator<Item = &'a url::Url>,

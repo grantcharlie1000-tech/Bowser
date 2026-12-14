@@ -133,16 +133,27 @@ impl Browser {
                 })
                 .await
                 .map_err(|_| "Restore stopped.")??;
-                let prompt=gtk::MessageDialog::builder().transient_for(&self.window).modal(true)
-                    .text("Restore this backup?").secondary_text("Passwords and cookies will be added now. Backed-up files will replace this profile’s copies the next time you start Bowser.").build();
+                if self.shared.windows.borrow().len() != 1 {
+                    return Err("Close the other windows for this profile before restoring.".into());
+                }
+                self.can_restart()?;
+                let prompt=gtk::MessageDialog::builder()
+                    .title("Restore this backup?")
+                    .transient_for(&self.window)
+                    .destroy_with_parent(true)
+                    .modal(true)
+                    .text("Restore this backup and restart Bowser?")
+                    .secondary_text("Bowser will add passwords and cookies, replace this profile’s backed-up files and restart. Save your work first.")
+                    .build();
                 prompt.add_button("Cancel", gtk::ResponseType::Cancel);
-                prompt.add_button("Restore", gtk::ResponseType::Accept);
+                prompt.add_button("Restore and restart", gtk::ResponseType::Accept);
                 prompt.set_default_response(gtk::ResponseType::Cancel);
                 let res = prompt.run_future().await;
                 prompt.close();
                 if res != gtk::ResponseType::Accept {
                     return Ok("Restore cancelled.".into());
                 }
+                let app = self.can_restart()?;
                 let manager = self
                     .shared
                     .network
@@ -164,8 +175,9 @@ impl Browser {
                     gio::spawn_blocking(move || store::restore_rest(&root, &entries, count))
                         .await
                         .map_err(|_| "Restore stopped.")??;
+                self.restart(&app);
                 Ok(format!(
-                    "Restored {} passwords and {count} cookies. Restart Bowser to restore {} files.",
+                    "Restored {} passwords and {count} cookies. Restarting Bowser to restore {} files.",
                     summary.passwords, summary.files
                 ))
             }

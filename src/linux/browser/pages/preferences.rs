@@ -398,12 +398,12 @@ impl Browser {
                     .as_ref()
                     .and_then(|c| c.ready_version())
                     .is_some()
-                    && let Some(app) = self.window.application()
                 {
-                    self.shared.restart.set(true);
-                    app.quit();
+                    self.restart(&self.can_restart()?);
+                    Ok(())
+                } else {
+                    Err("No update is ready to install.".into())
                 }
-                Ok(())
             }
             Action::DownloadAsk(on) => self.save_settings(|s| {
                 s.ask_download_location = on;
