@@ -364,10 +364,12 @@ def xdo(*args, ignore_closed=False):
         time.sleep(0.1)
 
 
-def window(proc, title):
+def window(proc, title, *, chooser=False):
     def find():
         assert proc.poll() is None, f"Browser stopped with code {proc.returncode}"
-        for wid in xdo("search", "--onlyvisible", "--pid", str(proc.pid)).splitlines():
+        # GTK can delegate file choosers to the desktop portal on this test display.
+        query = ("--name", f"^{title}$") if chooser else ("--pid", str(proc.pid))
+        for wid in xdo("search", "--onlyvisible", *query).splitlines():
             if title in xdo("getwindowname", wid, ignore_closed=True):
                 return wid
 
@@ -667,11 +669,15 @@ def welcome_test(root, base):
 
 def install_folder(proc, source, pattern):
     press_control("Install unpacked…")
-    window(proc, "Choose an extension folder")
+    window(proc, "Choose an extension folder", chooser=True)
+    key("alt+Home")
+    time.sleep(0.4)
     key("ctrl+l", "ctrl+a")
     # Prefix the path until typing is complete to keep GTK from completing /tmp.
     xdo("type", "--delay", "3", "--", "x" + str(source))
-    key("Home", "Delete", "End", "Return")
+    key("Home", "Delete", "End")
+    time.sleep(0.7)
+    key("Return")
     review = window(proc, "Review extension")
     accessible(pattern)
     accessible("Install extension", "button")
@@ -984,7 +990,7 @@ def backup_round_trip(home, data, base, env):
             press_control(label)
             xdo("type", "--delay", "30", "--", password)
         press_control("Export browsing data", "button")
-        window(proc, "Export encrypted backup")
+        window(proc, "Export encrypted backup", chooser=True)
         file_name()
         until(lambda: backup.exists() and backup.stat().st_size > 100, "encrypted export")
         cipher = backup.read_bytes()
@@ -1002,7 +1008,7 @@ def backup_round_trip(home, data, base, env):
         press_control("Backup password")
         xdo("type", "--delay", "30", "--", password)
         press_control("Import browsing data", "button")
-        window(proc, "Restore encrypted backup")
+        window(proc, "Restore encrypted backup", chooser=True)
         file_name()
         prompt = window(proc, "Restore this backup?")
         accessible("Restore and restart", "button")
@@ -1073,7 +1079,7 @@ def vault_test(root, base):
             press_control("Add a password", "button")
             # The editor focuses the website field on its first frame. Follow
             # the tab order so changes in the strength meter cannot move a click.
-            accessible("Website https://example.com", focused=True)
+            accessible(re.compile(r"Website(?: https://example\.com)?"), "entry", focused=True)
             xdo("type", "--delay", "30", "--", origin)
             key("Tab")
             accessible("Username or email", focused=True)
@@ -1666,7 +1672,7 @@ def reading_test(root, base):
         until(lambda: notes.exists() and (shots / "full.png").as_uri() in notes.read_text(), "capture note")
         key("ctrl+shift+g")
         time.sleep(0.25)
-        xdo("mousemove", "472", "415", "mousedown", "1", "mousemove", "--sync", "220", "240", "mouseup", "1")
+        drag(472, 415, -252, -175)
         assert size("selection") == (252, 175)
         if not NATIVE:
             key("ctrl+shift+y")

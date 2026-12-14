@@ -282,11 +282,13 @@ impl Browser {
                 if w.popup.borrow().as_ref() != Some(&pop) {
                     return;
                 }
+                // GTK 4.24 resets the gesture when the overlay is removed.
+                let start = d.start_point();
                 w.close_popup();
                 if w.view().as_ref() != Some(&view) || view.uri() != url {
                     return w.message(CHANGED);
                 }
-                let Some(start) = d.start_point() else { return };
+                let Some(start) = start else { return };
                 let rect = bounds.selection(start, x, y);
                 if rect.w < 2. || rect.h < 2. {
                     return w.message("Select a larger area.");

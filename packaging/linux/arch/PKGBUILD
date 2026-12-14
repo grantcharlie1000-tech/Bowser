@@ -1,6 +1,6 @@
 pkgname=bowser
 pkgver=0.0.43
-pkgrel=3
+pkgrel=4
 pkgdesc='Bowser web browser with GTK 4 and WebKitGTK'
 arch=(x86_64)
 url='https://github.com/grantcharlie1000-tech/Bowser'
@@ -13,7 +13,7 @@ optdepends=('gnome-keyring: Secret Service provider for passwords and cards'
 options=(!strip !debug)
 _bundle="$pkgname-$pkgver-$pkgrel-linux-$CARCH"
 source=("$url/releases/download/linux-v$pkgver-$pkgrel/$_bundle.tar.gz")
-sha256sums=('0e3e40a4dc5fe9c1d201f14734e9fe5b0c146a418ee19a6da1b422b96a48b129')
+sha256sums=('0d23d2767c071c78deefb2c0f40efecb7e3883794e9680b0541328ff14e74bb5')
 
 package() {
   cd "$_bundle"

@@ -8,11 +8,11 @@ The Linux channel uses the `linux-support` branch and tags that start with `linu
 
 ### CachyOS and Arch Linux
 
-On an up-to-date x86-64 system, download the `.pkg.tar.zst` and its matching `.sha256` file from the [Linux release](https://github.com/grantcharlie1000-tech/Bowser/releases/tag/linux-v0.0.43-3). Run these commands in the download directory.
+On an up-to-date x86-64 system, download the `.pkg.tar.zst` and its matching `.sha256` file from the [Linux release](https://github.com/grantcharlie1000-tech/Bowser/releases/tag/linux-v0.0.43-4). Run these commands in the download directory.
 
 ```sh
-sha256sum -c bowser-0.0.43-3-x86_64.pkg.tar.zst.sha256
-sudo pacman -U ./bowser-0.0.43-3-x86_64.pkg.tar.zst
+sha256sum -c bowser-0.0.43-4-x86_64.pkg.tar.zst.sha256
+sudo pacman -U ./bowser-0.0.43-4-x86_64.pkg.tar.zst
 bowser --build-version
 ```
 
@@ -20,11 +20,11 @@ Continue only if the checksum passes. Pacman installs the browser, desktop entry
 
 ### Debian and Ubuntu
 
-For a Debian package, put the package and its matching `.deb.sha256` file in the same directory. For example, for version 0.0.43 revision 3 on x86-64, run these commands in that directory.
+For a Debian package, put the package and its matching `.deb.sha256` file in the same directory. For example, for version 0.0.43 revision 4 on x86-64, run these commands in that directory.
 
 ```sh
-sha256sum -c bowser_0.0.43-3_amd64.deb.sha256
-sudo apt install ./bowser_0.0.43-3_amd64.deb
+sha256sum -c bowser_0.0.43-4_amd64.deb.sha256
+sudo apt install ./bowser_0.0.43-4_amd64.deb
 bowser --build-version
 ```
 
