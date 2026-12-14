@@ -650,8 +650,8 @@ def welcome_test(root, base):
         key("ctrl+shift+w")
     with start("--data-dir", data, env=env) as proc:
         window(proc, "New tab")
-        press_control("Bookmarks")
-        press_control("Saved on Linux")
+        press_control("Bookmarks", "combo box")
+        press_control("Saved on Linux", "menu item")
         window(proc, "Agent fixture")
         key("ctrl+shift+y")
         window(proc, "Settings")
