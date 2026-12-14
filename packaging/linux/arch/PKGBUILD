@@ -1,0 +1,24 @@
+pkgname=bowser
+pkgver=0.0.43
+pkgrel=3
+pkgdesc='Bowser web browser with GTK 4 and WebKitGTK'
+arch=(x86_64)
+url='https://github.com/grantcharlie1000-tech/Bowser'
+depends=('glibc>=2.39' gcc-libs webkitgtk-6.0 gtk4 glib2 libsoup3 cairo pango
+         gdk-pixbuf2 graphene curl ca-certificates coreutils tesseract
+         tesseract-data-eng libsecret)
+optdepends=('gnome-keyring: Secret Service provider for passwords and cards'
+            'gst-plugins-good: media playback'
+            'gst-libav: additional media codecs')
+options=(!strip !debug)
+_bundle="$pkgname-$pkgver-$pkgrel-linux-$CARCH"
+source=("$url/releases/download/linux-v$pkgver-$pkgrel/$_bundle.tar.gz")
+sha256sums=('0e3e40a4dc5fe9c1d201f14734e9fe5b0c146a418ee19a6da1b422b96a48b129')
+
+package() {
+  cd "$_bundle"
+  install -Dm755 bowser "$pkgdir/usr/bin/bowser"
+  install -Dm644 packaging/linux/bowser.desktop "$pkgdir/usr/share/applications/bowser.desktop"
+  install -Dm644 icons/bowser.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/bowser.png"
+  install -Dm644 -t "$pkgdir/usr/share/doc/bowser" docs/*.md
+}

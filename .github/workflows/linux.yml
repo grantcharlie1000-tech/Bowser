@@ -25,6 +25,18 @@ jobs:
           sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool xcompmgr weston x11-utils imagemagick desktop-file-utils curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu python3-gi gir1.2-atspi-2.0 at-spi2-core libsecret-tools gnome-keyring
           rustup default stable
           rustup component add clippy
+      - name: Allow WebKitGTK to start its sandbox on Ubuntu
+        run: |
+          if ! bwrap --unshare-user --ro-bind / / -- /usr/bin/true; then
+            sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bowser-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            bwrap --unshare-user --ro-bind / / -- /usr/bin/true
+          fi
       - name: Check the Linux library
         run: cargo clippy --locked --all-features --lib -- -D warnings
       - name: Run Rust tests

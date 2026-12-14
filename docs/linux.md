@@ -4,7 +4,21 @@ Bowser uses its shared HTML and CSS interface on Linux. GTK 4 manages the window
 
 ## Install a Linux release
 
-The Linux channel uses the `linux-support` branch and tags that start with `linux-v`. It has a separate updater record. Use the files for your CPU. The x86-64 build targets Debian 13 and Ubuntu 24.04 or newer with glibc 2.39 or later.
+The Linux channel uses the `linux-support` branch and tags that start with `linux-v`. It has a separate updater record. Use the files for your CPU. The x86-64 build supports CachyOS, Arch Linux, Debian 13 and Ubuntu 24.04 or newer with glibc 2.39 or later.
+
+### CachyOS and Arch Linux
+
+On an up-to-date x86-64 system, download the `.pkg.tar.zst` and its matching `.sha256` file from the [Linux release](https://github.com/grantcharlie1000-tech/Bowser/releases/tag/linux-v0.0.43-3). Run these commands in the download directory.
+
+```sh
+sha256sum -c bowser-0.0.43-3-x86_64.pkg.tar.zst.sha256
+sudo pacman -U ./bowser-0.0.43-3-x86_64.pkg.tar.zst
+bowser --build-version
+```
+
+Continue only if the checksum passes. Pacman installs the browser, desktop entry, WebKitGTK and English OCR support. Use a Secret Service provider such as KWallet with Secret Service enabled or GNOME Keyring for saved passwords and cards. To update the system package, repeat these steps with the next release. This local package does not add a software repository.
+
+### Debian and Ubuntu
 
 For a Debian package, put the package and its matching `.deb.sha256` file in the same directory. For example, for version 0.0.43 revision 3 on x86-64, run these commands in that directory.
 
@@ -13,6 +27,8 @@ sha256sum -c bowser_0.0.43-3_amd64.deb.sha256
 sudo apt install ./bowser_0.0.43-3_amd64.deb
 bowser --build-version
 ```
+
+### Portable archive
 
 For a user install, extract the matching `.tar.gz` archive and open the extracted directory. Run `./bowser` to try it or `python3 tools/install-linux.py --binary ./bowser` to install it. The archive needs the same runtime libraries as the package. Keep the browser and your system libraries up to date.
 
@@ -24,6 +40,8 @@ For a user install, extract the matching `.tar.gz` archive and open the extracte
 ## Build and run
 
 Use a current stable Rust toolchain and a desktop session with D-Bus. The build needs the development files for WebKitGTK 6.0 version 2.42 or later. The 4.0 and 4.1 packages use GTK 3 and do not work here.
+
+On CachyOS or Arch Linux, install `base-devel rust webkitgtk-6.0 curl ca-certificates tesseract tesseract-data-eng libsecret` with pacman.
 
 On Debian 13 or Ubuntu 24.04, install the build dependencies.
 
