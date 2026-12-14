@@ -17,7 +17,15 @@
 use crate::{
     chrome::layout::{Metrics, Rect},
     tab_groups::COLOUR_COUNT,
+    theme::{ISLAND_COLOURS, Rgba},
 };
+
+/// Colour of a group ball: the island's chosen colour, or the theme accent when none is set.
+pub fn island_colour(chosen: Option<u8>, accent: Rgba) -> Rgba {
+    chosen
+        .and_then(|id| ISLAND_COLOURS.get(usize::from(id)).copied())
+        .unwrap_or(accent)
+}
 
 /// Placeholder text for an island without a name. Shown by the name field while it is empty.
 pub const PLACEHOLDER: &str = "Tab island name";
@@ -279,7 +287,7 @@ pub fn hit_test(layout: &IslandLayout, x: i32, y: i32) -> IslandHit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{chrome::paint::island_colour, theme};
+    use crate::theme;
 
     const CLIENT_WIDTH: i32 = 900;
     const DPIS: [u32; 4] = [96, 120, 144, 192];

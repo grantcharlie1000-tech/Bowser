@@ -45,7 +45,7 @@ use crate::{
     },
     favicon::FaviconBitmap,
     site_security::SiteSecurity,
-    theme::{ISLAND_COLOURS, MARKER_COLOURS, Palette, Rgba},
+    theme::{MARKER_COLOURS, Palette, Rgba},
 };
 
 /// Warning colour for a certificate problem. The palette has no alert colour of its own.
@@ -81,12 +81,7 @@ pub struct TabView<'a> {
     pub group_frame: Option<GroupFrame>,
 }
 
-/// Colour of a group ball: the island's chosen colour, or the theme accent when none is set.
-pub fn island_colour(chosen: Option<u8>, accent: Rgba) -> Rgba {
-    chosen
-        .and_then(|id| ISLAND_COLOURS.get(usize::from(id)).copied())
-        .unwrap_or(accent)
-}
+pub use super::island_menu::island_colour;
 
 fn move_rect(rect: Rect, x: i32) -> Rect {
     Rect::new(rect.left + x, rect.top, rect.right + x, rect.bottom)
