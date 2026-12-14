@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use webkit6::{UserContentFilter, UserContentFilterStore, glib};
 
-fn pattern(input: &str) -> String {
+pub(crate) fn pattern(input: &str) -> String {
     let mut out = String::new();
     for ch in input.chars() {
         match ch {
@@ -24,7 +24,7 @@ fn pattern(input: &str) -> String {
     out
 }
 
-fn host_filter(host: &str) -> String {
+pub(crate) fn host_filter(host: &str) -> String {
     format!("^https?://([^/]+\\.)?{}(:[0-9]+)?/", pattern(host))
 }
 

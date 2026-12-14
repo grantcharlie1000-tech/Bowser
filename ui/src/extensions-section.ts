@@ -72,7 +72,7 @@ export function mountExtensionsSection(options: ExtensionsSectionOptions): Exten
   group.append(head, box, local);
   if (LINUX) {
     const help = el('p', 'sp-desc sp-ext-help');
-    help.textContent = 'Linux supports content scripts, styles, local storage, popups and options. Bowser checks compatibility before installation. Reload open sites after a change.';
+    help.textContent = 'On Linux, extensions can run background scripts, show popups and filter requests. Check the permissions before you install. Some Chrome APIs are unavailable. Reload open sites after a change.';
     group.append(help);
   }
   root.append(group);

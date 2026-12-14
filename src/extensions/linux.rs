@@ -8,6 +8,9 @@ pub use manifest::*;
 mod source;
 pub use source::inspect_source;
 
+#[path = "network_rules.rs"]
+pub(crate) mod network_rules;
+
 use crate::{
     blocker::json::{base64_decode_limited, base64_encode},
     chrome_host::extensions_page::Entry,
@@ -50,6 +53,7 @@ pub(crate) struct Package {
     pub config: String,
     pub storage: bool,
     pub hosts: Vec<String>,
+    pub rulesets: network_rules::Rulesets,
     pub scripts: Vec<Script>,
     pub background: Option<Background>,
     pub action: bool,
@@ -235,7 +239,6 @@ impl Package {
         let field = |key| json::get(&fields, key);
         let unsupported = [
             "devtools_page",
-            "declarative_net_request",
             "chrome_url_overrides",
             "chrome_settings_overrides",
             "externally_connectable",
@@ -252,11 +255,17 @@ impl Package {
             ));
         }
         let storage = manifest.permissions.iter().any(|p| p == "storage");
-        if let Some(permission) = manifest
-            .permissions
-            .iter()
-            .find(|p| !matches!(p.as_str(), "storage" | "tabs" | "activeTab" | "scripting"))
-        {
+        if let Some(permission) = manifest.permissions.iter().find(|p| {
+            !matches!(
+                p.as_str(),
+                "storage"
+                    | "tabs"
+                    | "activeTab"
+                    | "scripting"
+                    | "declarativeNetRequest"
+                    | "declarativeNetRequestFeedback"
+            )
+        }) {
             return Err(format!(
                 "Linux Bowser cannot grant the {permission} permission."
             ));
@@ -266,6 +275,19 @@ impl Package {
         {
             return Err("Linux Bowser cannot grant optional permissions.".into());
         }
+        let network = manifest
+            .permissions
+            .iter()
+            .any(|p| p == "declarativeNetRequest");
+        if !network
+            && manifest
+                .permissions
+                .iter()
+                .any(|p| p == "declarativeNetRequestFeedback")
+        {
+            return Err("Network feedback requires network rules.".into());
+        }
+        let rulesets = network_rules::parse(&config, &files, network)?;
         let hosts = patterns(&manifest.host_permissions)?;
         // Chrome host permissions cover the entire host. Never silently
         // expand a narrower path in the review dialog.
@@ -281,6 +303,7 @@ impl Package {
         let mut scripts = Vec::new();
         let mut required = BTreeSet::new();
         required.insert("manifest.json".to_string());
+        required.extend(rulesets.values().map(|r| r.path.clone()));
         if let Some(key) = manifest
             .name
             .strip_prefix("__MSG_")
@@ -344,10 +367,15 @@ impl Package {
                 Some(json::Value::Object(_))
             );
         if popup.is_none() && options.is_none() && background.is_none() {
-            if !hosts.is_empty() || manifest.permissions.iter().any(|p| p != "storage") {
+            if !hosts.is_empty()
+                || manifest
+                    .permissions
+                    .iter()
+                    .any(|p| !matches!(p.as_str(), "storage" | "declarativeNetRequest"))
+            {
                 return Err("A content script cannot use privileged extension APIs.".into());
             }
-            if scripts.is_empty() {
+            if scripts.is_empty() && rulesets.is_empty() {
                 return Err(
                     "This extension has no supported content scripts, popup or options page."
                         .into(),
@@ -375,6 +403,7 @@ impl Package {
             config,
             storage,
             hosts,
+            rulesets,
             scripts,
             background,
             action,
@@ -615,13 +644,14 @@ impl Catalog {
         }
         self.replace(list)?;
         if enabled.is_none() {
-            let path = self.storage_file(id);
-            if let Err(e) = std::fs::remove_file(path)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(format!(
-                    "Removed the extension, but could not clear its local storage. {e}"
-                ));
+            for path in [self.storage_file(id), self.network_file(id)] {
+                if let Err(e) = std::fs::remove_file(path)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(format!(
+                        "Removed the extension, but could not clear its local storage. {e}"
+                    ));
+                }
             }
         }
         Ok(())
@@ -652,6 +682,29 @@ impl Catalog {
         crate::productivity::atomic_write(&self.file, &data).map_err(|e| e.to_string())?;
         self.installed = list;
         Ok(())
+    }
+
+    fn network_file(&self, id: &str) -> PathBuf {
+        self.file.with_file_name(format!("rules-{id}.json"))
+    }
+
+    pub fn load_rules(&self, p: &Package) -> Result<network_rules::State, String> {
+        let file = self.network_file(&p.id);
+        match std::fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(network_rules::State::initial(p))
+            }
+            _ => {
+                let raw = source::read_file(&file, network_rules::MAX_BYTES as u64)
+                    .map_err(|e| e.to_string())?;
+                network_rules::State::decode(p, &raw)
+            }
+        }
+    }
+
+    pub fn save_rules(&self, p: &Package, state: &network_rules::State) -> Result<(), String> {
+        crate::productivity::atomic_write(&self.network_file(&p.id), &state.encode()?)
+            .map_err(|e| e.to_string())
     }
 
     fn storage_file(&self, id: &str) -> PathBuf {

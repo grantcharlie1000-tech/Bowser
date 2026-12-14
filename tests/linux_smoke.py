@@ -23,10 +23,34 @@ FIXTURES = Path(__file__).parent / "fixtures" / "agent"
 
 class Pages(http.server.BaseHTTPRequestHandler):
     restored = threading.Event()
+    trial = threading.Event()
 
     def do_GET(self):
         page = self.path.split("?")[0]
-        if page in ("/tile1", "/tile2", "/tile3", "/tile4"):
+        if page in ("/shield", "/shield-custom"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            path = "/ad-slot/trial.js" if page == "/shield" else "/user-trial.js"
+            body = f"""<body><div data-ad-slot>Example ad</div>
+                <script>
+                const trial = document.createElement('script');
+                trial.src = "http://localhost:" + location.port + "{path}";
+                trial.onerror = () => document.title = 'Request blocked';
+                trial.onload = () => document.title = 'Request allowed';
+                document.body.append(trial);
+                const ad = document.querySelector('[data-ad-slot]');
+                setInterval(() => {{
+                    if (document.title.startsWith('Request') && !document.title.includes('slot'))
+                        if (getComputedStyle(ad).display === 'none') document.title += ' slot hidden';
+                }}, 100);
+                </script>""".encode()
+        elif page in ("/ad-slot/trial.js", "/user-trial.js"):
+            self.trial.set()
+            self.send_response(200)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "text/javascript")
+            body = b"window.loadedTrial = true;"
+        elif page in ("/tile1", "/tile2", "/tile3", "/tile4"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             body = f"""<style>body{{display:grid;place-content:center;height:100%;margin:0}}</style>
@@ -533,6 +557,22 @@ def welcome_test(root, base):
     print("First run, browser import, bookmarks bar and custom shortcut passed", flush=True)
 
 
+def install_folder(proc, source, pattern):
+    press_control("Install unpacked…")
+    window(proc, "Choose an extension folder")
+    key("ctrl+l", "ctrl+a")
+    # Prefix the path until typing is complete to keep GTK from completing /tmp.
+    xdo("type", "--delay", "3", "--", "x" + str(source))
+    key("Home", "Delete", "End", "Return")
+    review = window(proc, "Review extension")
+    accessible(pattern)
+    accessible("Install extension", "button")
+    # GTK 4 does not report screen coordinates for native dialog buttons.
+    geometry = dict(item.split("=") for item in xdo("getwindowgeometry", "--shell", review).splitlines())
+    xdo("mousemove", "--window", review, str(int(geometry["WIDTH"]) - 64),
+        str(int(geometry["HEIGHT"]) - 18), "click", "1")
+
+
 def extension_test(root, base):
     data = root / "Extensions"
     source = root / "Page counter"
@@ -624,19 +664,7 @@ def extension_test(root, base):
         window(proc, "Agent fixture")
         visit(settings)
         window(proc, "Settings")
-        press_control("Install unpacked…")
-        window(proc, "Choose an extension folder")
-        key("ctrl+l", "ctrl+a")
-        # Prefix the path until typing is complete to keep GTK from completing /tmp.
-        xdo("type", "--delay", "3", "--", "x" + str(source))
-        key("Home", "Delete", "End", "Return")
-        review = window(proc, "Review extension")
-        accessible("http://127.0.0.1/*")
-        accessible("Install extension", "button")
-        # GTK 4 does not report screen coordinates for native dialog buttons.
-        geometry = dict(item.split("=") for item in xdo("getwindowgeometry", "--shell", review).splitlines())
-        xdo("mousemove", "--window", review, str(int(geometry["WIDTH"]) - 64),
-            str(int(geometry["HEIGHT"]) - 18), "click", "1")
+        install_folder(proc, source, "http://127.0.0.1/*")
         accessible("Page counter on")
         (source / "page.js").write_text("throw new Error('unreviewed change')")
         visit(base + "/page.html")
@@ -690,6 +718,75 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, scopes, private tabs, workers, tab messaging, injection, storage and removal passed", flush=True)
+
+
+def shield_test(root, base):
+    data = root / "Shield"
+    source = Path(__file__).resolve().parents[1] / "extensions" / "bowser-shield"
+    website = base + "/shield"
+    settings = "bowser://settings/extensions"
+    with start("--data-dir", data, website) as proc:
+        window(proc, "Request allowed")
+        assert Pages.trial.is_set()
+        Pages.trial.clear()
+        visit(settings)
+        window(proc, "Settings")
+        install_folder(proc, source, "http://*/*\nhttps://*/*")
+        accessible("Bowser Shield on")
+        def compiled():
+            file = next(data.glob("storage-ext-*.json"), None)
+            status = json.loads(file.read_text()) if file else {}
+            return (status.get("shield.engineMode") == "network"
+                    and status.get("shield.compiled", {}).get("sourceHash")
+                    and status.get("shield.cosmetic", {}).get("global"))
+        until(compiled, "Shield worker and starter list")
+        visit(website)
+        window(proc, "Request blocked slot hidden")
+        assert not Pages.trial.is_set()
+        press_control("Open Bowser Shield")
+        window(proc, "Extension — Bowser Shield")
+        accessible("Don't filter this site", "button")
+        key("Escape")
+        window(proc, "Request blocked")
+        xdo("mousemove", "400", "320", "click", "1")
+        key("alt+shift+s")
+        accessible("Don't filter this site", "button")
+        key("Escape")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Options for Bowser Shield")
+        window(proc, "Options — Bowser Shield")
+        accessible("Panel shortcut")
+        # Focus the editor through the keyboard, which scrolls it into view.
+        press_control("Panel shortcut")
+        key("Tab","Tab")
+        xdo("type", "--delay", "4", "--", "block path:/user-trial.js")
+        key("Tab", "Return")
+        rules = next(data.glob("rules-ext-*.json"))
+        until(lambda: json.loads(rules.read_text())["addRules"], "custom network rule")
+        key("Escape")
+        window(proc, "Settings")
+        visit(base + "/shield-custom")
+        window(proc, "Request blocked")
+        key("ctrl+shift+w")
+    with start("--data-dir", data, base + "/shield-custom") as proc:
+        window(proc, "Request blocked")
+        assert not Pages.trial.is_set()
+        key("ctrl+shift+p")
+        visit(base + "/shield-custom")
+        window(proc, "Private · Request allowed")
+        assert Pages.trial.is_set()
+        key("ctrl+w")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Remove Bowser Shield")
+        accessible("Confirm removing Bowser Shield")
+        key("Tab", "Return")
+        until(lambda: not list(data.glob("rules-ext-*.json")), "network rule removal")
+        visit(website)
+        window(proc, "Request allowed")
+        key("ctrl+shift+w")
+    print("Bowser Shield worker, popup, shortcut, filters, private tabs and restart passed", flush=True)
 
 
 def privacy_test(root, base):
@@ -1649,6 +1746,7 @@ if __name__ == "__main__":
             context_test(Path(temp), url)
             language_test(Path(temp), url)
             extension_test(Path(temp), url)
+            shield_test(Path(temp), url)
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)
             layout_test(Path(temp), url)

@@ -400,6 +400,7 @@ impl Shared {
             _lock: lock,
         });
         let _ = shared.extensions.profile.set(Rc::downgrade(&shared));
+        shared.extensions.load_filters();
         shared.extensions.start_backgrounds(None);
         shared.update_downloads();
         shared.connect_downloads(&shared.network, None);

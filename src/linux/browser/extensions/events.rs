@@ -74,6 +74,9 @@ pub(super) fn answer(raw: &str) -> Result<Value, String> {
 impl Runtime {
     pub(in crate::linux::browser) fn start_backgrounds(self: &Rc<Self>, installed: Option<&str>) {
         for p in self.catalog.borrow().active() {
+            if p.permits("declarativeNetRequest") && self.load_filter(p, installed == Some(&p.id)) {
+                continue;
+            }
             let Some(background) = &p.background else {
                 continue;
             };
@@ -271,7 +274,9 @@ impl Runtime {
                     state.observe(&id, &view, world.as_deref());
                     complete(Ok(Value::Null));
                 }
-                Some(op @ ("message" | "query" | "getTab" | "sendTab" | "executeScript")) => {
+                Some(
+                    op @ ("message" | "query" | "getTab" | "sendTab" | "executeScript" | "network"),
+                ) => {
                     let site = world.is_some();
                     if site && op != "message" {
                         complete(Err("Privileged extension page required.".into()));
@@ -288,6 +293,8 @@ impl Runtime {
                     glib::spawn_future_local(async move {
                         let result = if op == "message" {
                             state.message(&id, &view, arg, site).await
+                        } else if op == "network" {
+                            state.network_request(&id, &arg).await
                         } else {
                             state.tab_request(&id, &op, &arg).await
                         };

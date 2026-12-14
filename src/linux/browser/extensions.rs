@@ -12,6 +12,7 @@ use webkit6::{
 };
 mod events;
 mod install;
+mod network;
 mod page;
 mod review;
 mod tabs;
@@ -20,6 +21,7 @@ pub(super) use review::Review;
 pub(super) struct Runtime {
     pub(super) profile: OnceCell<std::rc::Weak<Shared>>,
     tabs: tabs::State,
+    network: network::Network,
     catalog: RefCell<Catalog>,
     backgrounds: RefCell<HashMap<String, WebView>>,
     observers: RefCell<Vec<events::Observer>>,
@@ -54,6 +56,7 @@ impl Runtime {
         Rc::new(Self {
             profile: OnceCell::new(),
             tabs: tabs::State::default(),
+            network: network::Network::new(profile),
             catalog: RefCell::new(Catalog::open(profile.root(), profile.is_guest())),
             backgrounds: RefCell::default(),
             observers: RefCell::default(),
@@ -108,6 +111,7 @@ impl Runtime {
     pub(super) fn styles(&self, manager: &UserContentManager) {
         for p in self.catalog.borrow().active() {
             let world = format!("org.bowser.extension.{}", p.id);
+            self.network.attach(manager, &p.id);
             for rule in &p.scripts {
                 let (frames, allow, block) = scopes(rule);
                 for path in &rule.css {
@@ -139,6 +143,7 @@ impl Runtime {
 
     fn close_pages(&self, id: &str) {
         self.tabs.forget(id);
+        self.network.remove(id);
         self.backgrounds.borrow_mut().remove(id);
         self.observers.borrow_mut().retain(|o| o.id != id);
         self.windows.borrow_mut().retain(|(owner, weak)| {
@@ -204,7 +209,13 @@ impl Browser {
             ack,
             error: catalog.error.as_deref().unwrap_or(error),
         };
-        super::super::ui::send(view, &[wire::snapshot_json(status, &catalog.entries())]);
+        let mut entries = catalog.entries();
+        for entry in &mut entries {
+            if let Some(problem) = self.shared.extensions.network.error(&entry.id) {
+                entry.failure = problem;
+            }
+        }
+        super::super::ui::send(view, &[wire::snapshot_json(status, &entries)]);
     }
 
     fn changed_extensions(&self, sender: &WebView, ack: wire::Ack) {

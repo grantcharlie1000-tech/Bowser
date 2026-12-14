@@ -54,6 +54,18 @@ async fn review(window: &gtk::ApplicationWindow, package: &Package, origin: Orig
         line("Browser permissions", true);
         line(&manifest.permissions.join(", "), false);
     }
+    if package.permits("declarativeNetRequest") {
+        line(
+            "Can block requests on regular websites. Its exceptions apply only to its own rules.",
+            false,
+        );
+        if package.permits("declarativeNetRequestFeedback") {
+            line(
+                "WebKit does not share individual request logs with extensions.",
+                false,
+            );
+        }
+    }
     if package.permits("tabs") {
         line(
             "Can read the address and title of each regular website tab.",

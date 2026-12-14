@@ -297,3 +297,112 @@ fn host_grants_are_explicit_and_independent_of_tabs_and_content_scripts() {
     }
     assert!(root.sample().injection(&[value!("article.js")]).is_err());
 }
+
+#[test]
+fn shield_network_rules_compile_and_profile_updates_are_atomic() {
+    let profile = Sandbox::new();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("extensions/bowser-shield");
+    let package = Package::prepare(&profile.0, &source, false).unwrap();
+    assert_eq!(package.manifest.name, "Bowser Shield");
+    assert!(!package.code("rules/starter.srl").is_empty());
+    let mut catalog = Catalog::open(&profile.0, false);
+    catalog.install(package).unwrap();
+    let p = catalog.active().next().unwrap().clone();
+    let mut state = catalog.load_rules(&p).unwrap();
+    assert!(state.enabled.contains("starter"));
+    assert!(state.compile(&p).unwrap().is_some());
+    state = state
+        .update(
+            &p,
+            "updateEnabledRulesets",
+            &value!({"disableRulesetIds":["starter"]}),
+        )
+        .unwrap();
+    assert!(state.compile(&p).unwrap().is_none());
+    let rule = value!({"id":10,"action":{"type":"block"},"condition":{
+        "domainType":"thirdParty","resourceTypes":["script"],"requestDomains":["example.org"]
+    }});
+    let allow = value!({"id":11,"priority":3,"action":{"type":"allowAllRequests"},
+        "condition":{"resourceTypes":["main_frame"],"requestDomains":["blog.example.com"]}});
+    state = state
+        .update(&p, "updateDynamicRules", &value!({"addRules":[allow,rule]}))
+        .unwrap();
+    let compiled: Value = serde_json::from_slice(&state.compile(&p).unwrap().unwrap()).unwrap();
+    assert_eq!(compiled[0]["action"]["type"], "block");
+    assert_eq!(compiled[0]["trigger"]["load-type"], value!(["third-party"]));
+    assert_eq!(compiled[0]["trigger"]["resource-type"], value!(["script"]));
+    assert_eq!(compiled[1]["action"]["type"], "ignore-previous-rules");
+    assert!(
+        compiled[1]["trigger"]["if-top-url"][0]
+            .as_str()
+            .unwrap()
+            .contains("blog\\.example\\.com")
+    );
+    assert!(
+        state
+            .update(&p, "updateDynamicRules", &value!({"addRules":[rule]}))
+            .is_err()
+    );
+    assert!(
+        state
+            .update(
+                &p,
+                "updateEnabledRulesets",
+                &value!({"disableRulesetIds":["unknown"]})
+            )
+            .is_err()
+    );
+    catalog.save_rules(&p, &state).unwrap();
+    let reloaded = Catalog::open(&profile.0, false);
+    let loaded = reloaded.load_rules(&p).unwrap();
+    assert_eq!(loaded.dynamic, state.dynamic);
+    assert!(loaded.enabled.is_empty());
+    assert!(
+        loaded
+            .update(&p, "updateDynamicRules", &value!({"removeRuleIds":[10,11]}))
+            .unwrap()
+            .compile(&p)
+            .unwrap()
+            .is_none()
+    );
+    let file = catalog.network_file(&p.id);
+    assert!(file.exists());
+    catalog.set(&p.id, None).unwrap();
+    assert!(!file.exists());
+}
+
+#[test]
+fn refuse_unsupported_rules_instead_of_widening_their_scope() {
+    let source = Sandbox::new();
+    source.file("manifest.json",r#"{
+        "manifest_version":3, "name":"Rules", "version":"1", "permissions":["declarativeNetRequest"],
+        "declarative_net_request":{"rule_resources":[{"path":"rules.json","id":"rules","enabled":true}]}
+    }"#);
+    let rule = value!({"id":1,"action":{"type":"block"},"condition":{"urlFilter":"/ad-slot/"}});
+    let load = |rules: Value| {
+        source.file("rules.json", &rules.to_string());
+        Package::prepare(&source.0, &source.0, false)
+    };
+    assert!(load(value!([rule])).is_ok());
+    assert!(load(value!([rule, rule])).is_err());
+    for change in [
+        value!({"regexFilter":"(.*)+"}),
+        value!({"excludedResourceTypes":["script"]}),
+        value!({"initiatorDomains":[]}),
+        value!({"requestDomains":["a", "example.org/other"]}),
+        value!({"urlFilter":"abc", "requestDomains":["example.org"]}),
+        value!({"resourceTypes":["unknown"]}),
+        value!({"resourceTypes":[]}),
+        value!({"domainType":"sometimes"}),
+        value!({"urlFilter":"||unsafe|"}),
+    ] {
+        let mut bad = rule.clone();
+        bad["condition"] = change;
+        assert!(load(value!([bad])).is_err(), "{bad}");
+    }
+    for action in ["redirect", "modifyHeaders", "allowAllRequests"] {
+        let mut bad = rule.clone();
+        bad["action"]["type"] = value!(action);
+        assert!(load(value!([bad])).is_err());
+    }
+}

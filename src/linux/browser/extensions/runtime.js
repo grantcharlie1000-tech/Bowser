@@ -66,6 +66,17 @@
         return complete(request('sendTab', {tabId, data, options}), cb);
       },
     });
+    if (grants.includes('declarativeNetRequest')) {
+      const rules = {};
+      for (const op of ['getDynamicRules', 'getEnabledRulesets', 'updateDynamicRules', 'updateEnabledRulesets']) {
+        rules[op] = (details, cb) => {
+          if (typeof details === 'function') { cb = details; details = undefined; }
+          const result = request('network', {op, details});
+          return complete(op.startsWith('get') ? result : result.then(() => undefined), cb);
+        };
+      }
+      api.declarativeNetRequest = Object.freeze(rules);
+    }
     if (grants.includes('scripting')) api.scripting = Object.freeze({
       executeScript: (details, cb) => complete(request('executeScript', details), cb),
     });
