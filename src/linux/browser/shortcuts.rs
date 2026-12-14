@@ -375,6 +375,9 @@ impl Browser {
                 return self.menu_list("tab", self.reload_rows(self.active()), Self::menu_action);
             }
             "stop-all-reloads" => return self.stop_timers(),
+            "undo-tab-organisation" | "stack-site-tabs" | "stack-tabs-by-site" | "unstack" => {
+                return self.organise_tabs(id);
+            }
             "picture-in-picture" => return self.toggle_video(),
             "command-palette" => "commands",
             "zoom-in" => "in",

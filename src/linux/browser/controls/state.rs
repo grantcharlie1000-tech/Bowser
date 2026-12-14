@@ -3,7 +3,7 @@ use crate::{
     chrome_host::{address_page, split},
     site_security::{self, LoadState},
     split_view::{Orientation, Pane},
-    tab_groups::{self, DomainKey, GroupMode, TabGroupKey},
+    tab_groups::TabGroupKey,
 };
 
 impl Browser {
@@ -86,35 +86,9 @@ impl Browser {
     }
 
     pub(in crate::linux::browser) fn strip_rows(&self) -> Vec<(TabId, Option<TabGroupKey>)> {
-        let model = self.model.borrow();
-        let prefs = self.shared.groups.borrow();
-        let auto = self.shared.settings.borrow().automatic_tab_grouping;
-        let tabs = model
-            .visible()
-            .into_iter()
-            .filter_map(|id| {
-                let tab = model.tabs.get(id)?;
-                let domain = tab
-                    .url
-                    .as_deref()
-                    .and_then(engine::web_url)
-                    .as_ref()
-                    .and_then(DomainKey::from_url)
-                    .filter(|domain| {
-                        !model.private.contains(&id)
-                            && (auto || prefs.mode(domain) == GroupMode::Always)
-                    });
-                Some(tab_groups::TabGroupInput {
-                    id,
-                    domain,
-                    pinned: tab.pinned,
-                    manual: false,
-                    group: None,
-                })
-            })
-            .collect::<Vec<_>>();
-        let keys = tab_groups::group_keys(&tabs, &prefs);
-        tab_groups::strip_order(&tabs, &keys)
+        self.model
+            .borrow()
+            .strip(self.shared.settings.borrow().automatic_tab_grouping)
     }
 
     pub(super) fn control_state(&self, kind: ChromeView) -> Vec<String> {
@@ -240,7 +214,7 @@ impl Browser {
                             marker: None,
                             group: group
                                 .as_ref()
-                                .map(|key| host::row_group(key, &self.shared.groups.borrow())),
+                                .map(|key| host::row_group(key, m.preferences())),
                             has_favicon: icons.contains_key(&id),
                             marks: wire::TabMarks {
                                 progress: v

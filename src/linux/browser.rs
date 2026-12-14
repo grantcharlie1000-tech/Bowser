@@ -38,6 +38,7 @@ mod dialogs;
 mod dock;
 mod downloads;
 mod feeds;
+mod groups;
 mod lifecycle;
 mod links;
 mod menu;
@@ -345,7 +346,12 @@ impl Shared {
         } else {
             None
         };
-        let model = Model::restore(&saved, workspaces);
+        let mut model = Model::restore(&saved, workspaces);
+        model
+            .groups
+            .current
+            .preferences
+            .sync_sites(&self.groups.borrow());
         let browser = Browser::new(app, self.clone(), model, writer, primary);
         self.windows.borrow_mut().push(browser.clone());
         browser.sync();
@@ -485,7 +491,7 @@ impl Browser {
         page_area.append(&viewport);
         body.append(&page_area);
         let status = gtk::Label::builder().visible(false).wrap(true).build();
-        status.add_css_class("message");
+        status.add_css_class("bowser-status");
         let find = gtk::SearchEntry::builder()
             .visible(false)
             .placeholder_text("Find in page")
@@ -868,9 +874,14 @@ impl Browser {
         let placement = self.placement();
         let opener = self.active();
         let same = self.private(opener) == private;
-        self.model
+        let group = self.group_for(opener);
+        let id = self
+            .model
             .borrow_mut()
             .add_placed(private, placement, same.then_some(opener));
+        if same {
+            self.join_opener(opener, id, group);
+        }
         self.switch();
     }
 
@@ -1561,6 +1572,9 @@ impl Browser {
                 {
                     let mut model = self.model.borrow_mut();
                     model.tabs.set_pinned(id, !pinned);
+                    if !pinned {
+                        model.groups.forget(id);
+                    }
                     model.extra.entry(id).or_default().pinned_site =
                         if pinned { None } else { site };
                 }

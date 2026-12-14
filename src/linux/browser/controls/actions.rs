@@ -1,6 +1,6 @@
 use super::*;
 use host::address_page;
-use wire::{CaptionAction, GroupAction, NavAction, OpenTarget, PanelType, SideAction, TabAction};
+use wire::{CaptionAction, NavAction, OpenTarget, PanelType, SideAction, TabAction};
 
 impl Browser {
     pub(in crate::linux::browser) fn pointer(
@@ -126,7 +126,13 @@ impl Browser {
                     }
                     TabAction::Mute => self.toggle_mute(id),
                     TabAction::Menu => {
-                        self.select(id);
+                        if id != self.active() {
+                            let selected = self.selected.borrow().clone();
+                            self.select(id);
+                            if selected.contains(&id) {
+                                self.selected.replace(selected);
+                            }
+                        }
                         self.tab_menu(id)
                     }
                     TabAction::DoubleClick => {
@@ -145,36 +151,18 @@ impl Browser {
                 self.selected.replace(selected);
             }
             Command::TabMove { id, before } => {
-                if let Some(moved) = tab(id)
-                    && let Some(i) = host::drop_index(&visible, moved, before)
+                if let Some(id) = tab(id)
+                    && (before == 0 || tab(before).is_some())
                 {
-                    let target = self.model.borrow().tabs.index_of(visible[i]);
-                    if let Some(target) = target
-                        && self.model.borrow_mut().tabs.move_tab(moved, target)
-                    {
-                        self.sync();
-                        self.changed();
-                    }
+                    self.move_strip_tab(id, tab(before));
                 }
             }
-            Command::Group {
-                action: GroupAction::Toggle | GroupAction::Menu,
-                key,
-            } => {
-                if let Some(key) = self
-                    .strip_rows()
-                    .into_iter()
-                    .filter_map(|(_, g)| g)
-                    .find(|g| host::group_wire_key(g) == key)
-                {
-                    let mut groups = self.shared.groups.borrow_mut();
-                    let collapsed = groups.group_collapsed(&key);
-                    if groups.set_group_collapsed(&key, !collapsed).is_ok() {
-                        let _ = groups.save(&self.shared.profile.tab_groups_file());
-                    }
-                    self.refresh_controls();
+            Command::TabStack { id, onto } => {
+                if let (Some(from), Some(onto)) = (tab(id), tab(onto)) {
+                    self.stack_drop(from, onto);
                 }
             }
+            Command::Group { action, key } => self.wire_group(key, action),
             Command::Side(SideAction::Workspace) => self.action("workspaces"),
             Command::Side(SideAction::Collapse) => {
                 self.change_setting(|s| s.sidebar_collapsed = !s.sidebar_collapsed)

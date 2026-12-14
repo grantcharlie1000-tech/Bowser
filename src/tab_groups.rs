@@ -271,6 +271,11 @@ pub struct GroupPreferences {
 }
 
 impl GroupPreferences {
+    /// Synchronise profile-wide website choices without sharing window-local manual groups.
+    pub fn sync_sites(&mut self, other: &Self) {
+        self.entries.clone_from(&other.entries);
+    }
+
     // ----- manual groups -----
 
     /// Makes a new manual group and returns its id: one more than the highest id in use, so ids

@@ -259,7 +259,8 @@ impl Browser {
 
     fn group_options(&self) -> Vec<Item> {
         let mode = self.domain().map(|d| self.shared.groups.borrow().mode(&d));
-        vec![
+        let mut rows = self.group_choices();
+        rows.extend([
             item("group-always", "Always group this site", "")
                 .checked(mode == Some(GroupMode::Always))
                 .enabled(mode.is_some()),
@@ -270,7 +271,8 @@ impl Browser {
                 .checked(mode == Some(GroupMode::Never))
                 .enabled(mode.is_some()),
             item("stack-settings", "Stack and workspace settings", "settings"),
-        ]
+        ]);
+        rows
     }
 
     pub(super) fn main_menu(self: &Rc<Self>) {
@@ -382,6 +384,8 @@ impl Browser {
                     self.move_to_space(self.active(), crate::workspaces::WorkspaceId(n), false);
                 }
             }
+            "make-group" | "manage-group" | "leave-group" => self.organise_tabs(id),
+            _ if id.starts_with("join-") => self.organise_tabs(id),
             "rename-tab" => self.title_prompt(self.active()),
             "hibernate" => self.hibernate(self.active()),
             "keep-awake" => self.keep_awake(self.active()),
@@ -403,14 +407,7 @@ impl Browser {
                         "group-always" => GroupMode::Always,
                         _ => GroupMode::Never,
                     };
-                    let mut groups = self.shared.groups.borrow_mut();
-                    if groups.set_mode(&domain, mode).is_err()
-                        || groups.save(&self.shared.profile.tab_groups_file()).is_err()
-                    {
-                        self.message("Could not save tab group preferences.")
-                    }
-                    drop(groups);
-                    self.refresh_controls();
+                    self.group_mode(domain, mode);
                 }
             }
             _ if id.starts_with("closed-") => {
@@ -512,7 +509,9 @@ impl Browser {
             if w.model.borrow().tabs.get(id).is_none() {
                 return;
             }
-            w.select(id);
+            if w.active() != id {
+                w.select(id);
+            }
             if action == "duplicate" {
                 if let Ok(url) = Url::parse(&w.url()) {
                     w.follow(id, url, false, true)

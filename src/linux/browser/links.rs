@@ -36,6 +36,7 @@ impl Browser {
     ) {
         let active = self.active();
         let private = self.private(opener);
+        let group = self.group_for(opener);
         let placement = if duplicate {
             if self.shared.settings.borrow().tabs.duplicate_position
                 == opts::DuplicatePosition::Beside
@@ -61,6 +62,7 @@ impl Browser {
             }
             id
         };
+        self.join_opener(opener, id, group);
         if background {
             self.ensure_view(id);
             self.sync();
@@ -134,6 +136,7 @@ impl Browser {
             if m.spaces.move_tab_to(id, target).is_err() {
                 return;
             }
+            m.groups.forget(id);
             let new = if follow {
                 id
             } else if active == id {

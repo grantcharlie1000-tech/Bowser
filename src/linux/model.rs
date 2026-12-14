@@ -7,7 +7,9 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 use url::Url;
 
+mod groups;
 pub struct Model {
+    pub groups: groups::Groups,
     pub tabs: TabList,
     pub spaces: WorkspaceSet,
     pub private: HashSet<TabId>,
@@ -64,6 +66,7 @@ impl Model {
         recent.push(active);
         extra.entry(active).or_default().last_used = tab_state::unix_now();
         Self {
+            groups: groups::Groups::restore(saved, &ids),
             extra,
             recent,
             tabs,
@@ -113,6 +116,7 @@ impl Model {
                 ..Default::default()
             });
         }
+        self.groups.save(&mut saved, &ids);
         let mut spaces = self.spaces.without_tabs(&self.private);
         spaces.set_session_order(&ids);
         (saved, spaces)
@@ -199,6 +203,7 @@ impl Model {
         self.tabs.close(id);
         self.recent.retain(|&old| old != id);
         self.extra.remove(&id);
+        self.groups.forget(id);
         if self.spaces.remove_tab(id).is_err() {
             let replacement = if self.tabs.len() == 1 && self.spaces.workspace_count() == 1 {
                 self.tabs.active()
