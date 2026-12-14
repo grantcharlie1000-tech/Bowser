@@ -76,7 +76,7 @@ impl Browser {
                 items: Some(settings.toolbar_buttons.join(",")),
                 tools: host::panels::toolbar::tool_buttons(&settings.toolbar_buttons),
                 extra: crate::toolbar_prefs::right_static_px(&settings).max(0) as u32,
-                feeds: 0,
+                feeds: self.page_feeds().len() as u32,
             },
             theme: host::theme_tokens(&palette),
         }

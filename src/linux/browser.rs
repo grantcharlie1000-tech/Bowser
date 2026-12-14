@@ -36,6 +36,7 @@ mod controls;
 mod dialogs;
 mod dock;
 mod downloads;
+mod feeds;
 mod menu;
 mod ocr;
 mod organizers;
@@ -75,6 +76,7 @@ struct Shared {
     blocked: Cell<u64>,
     protection_result: RefCell<Option<crate::chrome_host::panels::protection::CommandResult>>,
     source_busy: Cell<bool>,
+    feed_dialog: glib::WeakRef<gtk::Window>,
     windows: RefCell<Vec<Rc<Browser>>>,
     _lock: std::fs::File,
 }
@@ -268,6 +270,7 @@ impl Shared {
             )),
             blocked: Cell::default(),
             source_busy: Cell::default(),
+            feed_dialog: glib::WeakRef::new(),
             protection_result: RefCell::default(),
             active_downloads: RefCell::default(),
             sites: RefCell::new(SitePrefsStore::load(&profile.site_prefs_file())),
@@ -377,6 +380,7 @@ struct Browser {
     page_area: gtk::Box,
     viewport: gtk::Box,
     icons: RefCell<HashMap<TabId, Vec<u8>>>,
+    feeds: RefCell<HashMap<TabId, crate::feeds::discover::PageFeeds>>,
     blocks: RefCell<HashMap<TabId, u64>>,
     header: gtk::Box,
     address_host: gtk::Overlay,
@@ -507,6 +511,7 @@ impl Browser {
             viewport,
             blocks: RefCell::default(),
             icons: RefCell::default(),
+            feeds: RefCell::default(),
             header,
             address_host,
             tab_host,
@@ -1035,6 +1040,7 @@ impl Browser {
 
     fn remove_view(&self, id: TabId) {
         self.icons.borrow_mut().remove(&id);
+        self.feeds.borrow_mut().remove(&id);
         self.blocks.borrow_mut().remove(&id);
         let view = self.views.borrow_mut().remove(&id);
         if let Some(view) = view {
@@ -1204,6 +1210,7 @@ impl Browser {
                 }
                 if event == LoadEvent::Started {
                     w.blocks.borrow_mut().remove(&id);
+                    w.feeds.borrow_mut().remove(&id);
                     failed.set(false)
                 }
                 if event == LoadEvent::Committed || event == LoadEvent::Finished {
@@ -1217,6 +1224,9 @@ impl Browser {
                         };
                         if event == LoadEvent::Committed {
                             view.set_zoom_level(site_prefs::factor_of_percent(zoom))
+                        }
+                        if event == LoadEvent::Finished && !failed.get() {
+                            w.feed_probe(id, view);
                         }
                         if event == LoadEvent::Finished
                             && !failed.get()
@@ -1538,6 +1548,7 @@ impl Browser {
                 }
             }
             "commands" => self.commands(),
+            "feeds" | "subscribe-feed" => self.show_feeds(),
             "ocr" => self.extract_text(),
             "open" | "save" => self.file_dialog(key == "save"),
             "copy" => self.window.clipboard().set_text(&self.url()),

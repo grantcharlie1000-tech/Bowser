@@ -278,6 +278,7 @@ impl Browser {
         let saved = !self.shared.profile.is_guest();
         let tools = vec![
             item("toggle-notes", "Notes & Tasks…", "notes").enabled(saved),
+            item("feeds", "Feeds…", "feed"),
             item("command-palette", "Command palette…", "command"),
             item("sessions", "Saved sessions…", "folder").enabled(saved),
             item("calm", "Hide distractions", "eye-off").enabled(web),

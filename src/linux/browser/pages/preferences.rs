@@ -269,6 +269,7 @@ impl Browser {
                 }
                 Action::Import => self.start_import(view, vault, None),
                 Action::ImportFrom(browser) => self.start_import(view, vault, Some(browser)),
+                Action::OpenFeeds => self.show_feeds(),
                 Action::Privacy => self.privacy_dialog(),
                 Action::OpenToolbar => self.dock_panel("toolbar"),
                 Action::Refresh => self.settings_snapshot(view, Ack::None, ""),

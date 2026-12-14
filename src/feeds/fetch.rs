@@ -2,7 +2,7 @@
 //! reader's network use: it runs only when the user subscribes, previews or refreshes, never at startup
 //! and never on a timer, and it asks nobody but the feed's own server.
 //!
-//! The request is a plain GET over WinHTTP (the same API translation uses) for an `http` or `https`
+//! The request uses WinHTTP on Windows or a DNS-pinned curl request on Linux for an `http` or `https`
 //! address with no credentials and no port of its own. It follows at most three redirects, each one
 //! checked again and never from `https` down to `http`; it refuses hosts that are not public names
 //! (`localhost`, single-label and local names, IP literals); it resolves the name itself and refuses
@@ -12,13 +12,15 @@
 //! The connection is direct (never through a proxy), sends no cookies and no credentials, stops after
 //! [`MAX_BYTES`] bytes or [`TOTAL_SECONDS`] seconds. Meant for a background thread: it blocks.
 
+#[cfg(windows)]
 use std::{
     ffi::c_void,
     sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
 };
+use std::time::Instant;
 
 use url::Url;
+#[cfg(windows)]
 use windows::{
     Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_DISABLE_COOKIES, WINHTTP_DISABLE_REDIRECTS,
@@ -29,7 +31,11 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-use crate::blocker::fetch::{Deadline, FetchError, Handle, bound_timeouts, connect_target, location, peer_watch, public_host_name, resolve_public_by};
+use crate::blocker::fetch::{Deadline,FetchError,public_host_name};
+#[cfg(windows)]
+use crate::blocker::fetch::{Handle, bound_timeouts, connect_target, location, peer_watch, resolve_public_by};
+#[cfg(target_os="linux")]
+use crate::linux::fetch::Reply;
 
 /// Largest answer accepted, in bytes.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -143,14 +149,22 @@ pub fn redirect_allowed(from: &Url, to: &Url) -> bool {
     !(from.scheme() == "https" && to.scheme() == "http")
 }
 
+#[cfg(target_os="linux")]
+fn get_once(url:&Url,deadline:Deadline)->Result<Reply,FeedFetchError>{
+    crate::linux::fetch::hop(url,MAX_BYTES,deadline).map_err(Into::into)
+}
+
+#[cfg(windows)]
 enum Reply {
     Body(Vec<u8>),
     Redirect(String),
 }
 
 /// WinHTTP's usual limits for a feed fetch (resolve, connect, send, receive), in milliseconds.
+#[cfg(windows)]
 const FEED_TIMEOUTS: [i32; 4] = [8_000, 8_000, 10_000, 15_000];
 
+#[cfg(windows)]
 fn get_once(url: &Url, deadline: Deadline) -> Result<Reply, FeedFetchError> {
     let host = url.host_str().ok_or(FeedFetchError::Network)?;
     // First check: every address the name resolves to must be public. A plain http hop then connects to

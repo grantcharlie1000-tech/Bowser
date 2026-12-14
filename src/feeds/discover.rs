@@ -154,6 +154,38 @@ fn read_attributes(inside: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The page's feed links: only `<link rel~=alternate>` tags whose type names a feed, at most twelve, as
+/// `[rel, type, href, title]`. It reads and changes nothing else on the page.
+pub(crate) const FEED_SCRIPT: &str = "(()=>{const o=[];for(const l of document.querySelectorAll('link[rel~=\"alternate\" i][href]')){const t=(l.getAttribute('type')||'').toLowerCase();if(t.indexOf('rss')<0&&t.indexOf('atom')<0&&t.indexOf('rdf')<0&&t.indexOf('feed')<0)continue;o.push([l.getAttribute('rel')||'',t,l.href||'',(l.getAttribute('title')||'').slice(0,120)]);if(o.length>=12)break}return o})()";
+
+/// Longest script answer read back, in bytes.
+pub(crate) const MAX_FEED_ANSWER_BYTES: usize = 16 * 1024;
+
+/// The feeds a page offered, with the address of the page they were read from (so an answer is never
+/// shown for another page).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageFeeds {
+    pub url: String,
+    pub links: Vec<FeedLink>,
+}
+
+/// Reads the script's answer: an array of `[rel, type, href, title]` strings, judged by the same gate as
+/// a scanned page.
+pub(crate) fn links_from_answer(base: &url::Url, answer: &str) -> Vec<FeedLink> {
+    let Some(value) = crate::translate::json::parse(answer) else { return Vec::new() };
+    let Some(rows) = value.as_array() else { return Vec::new() };
+    let mut out = Vec::new();
+    for row in rows.iter().take(16) {
+        let Some([rel, mime, href, title]) = row.as_array().map(|cells| cells.iter().map(|cell| cell.as_str().unwrap_or("")).collect::<Vec<_>>()).and_then(|cells| <[&str; 4]>::try_from(cells).ok()) else {
+            continue;
+        };
+        if let Some(link) = accept_link(base, rel, mime, href, title) {
+            push_unique(&mut out, link);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

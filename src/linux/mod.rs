@@ -2,7 +2,7 @@
 mod agent_host;
 mod browser;
 mod engine;
-mod fetch;
+pub(crate) mod fetch;
 mod model;
 mod ui;
 pub(crate) mod updates;
