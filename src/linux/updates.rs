@@ -190,6 +190,24 @@ pub struct Channel {
     dir: PathBuf,
 }
 
+/// A launcher must outlast the staged binary it was created from.
+pub(super) fn launcher() -> std::io::Result<PathBuf> {
+    let exe = env::current_exe()?;
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from)
+        && exe.parent() == Some(&home.join(".local/share/Bowser/linux-updates"))
+        && let Some(base) = [
+            PathBuf::from("/usr/bin/bowser"),
+            PathBuf::from("/usr/local/bin/bowser"),
+            home.join(".local/bin/bowser"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+    {
+        return Ok(base);
+    }
+    Ok(exe)
+}
+
 impl Channel {
     pub fn installed(options: &LaunchOptions) -> Option<Self> {
         supported_machine()?;
