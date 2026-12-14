@@ -1,4 +1,4 @@
-"""Run with dbus-run-session -- xvfb-run -a python3 tests/linux_smoke.py [binary]."""
+"""Run with dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x900x24" python3 tests/linux_smoke.py [binary]."""
 import contextlib
 import csv
 import hashlib

@@ -50,8 +50,8 @@ jobs:
         env:
           BOWSER_TEST_COMPOSITOR: "1"
           BOWSER_TEST_WAYLAND: "1"
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"
+        run: dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"
       - name: Test the native GTK fallback
         env:
           BOWSER_UI: native
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"
+        run: dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"

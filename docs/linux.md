@@ -188,8 +188,8 @@ cargo clippy --locked --all-features --lib -- -D warnings
 cargo build --release --locked
 desktop-file-validate packaging/linux/bowser.desktop
 python3 tests/linux_release.py
-BOWSER_TEST_COMPOSITOR=1 BOWSER_TEST_WAYLAND=1 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py target/release/bowser
-BOWSER_UI=native dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py target/release/bowser
+BOWSER_TEST_COMPOSITOR=1 BOWSER_TEST_WAYLAND=1 dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py target/release/bowser
+BOWSER_UI=native dbus-run-session -- xvfb-run -a -s "-noreset -screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py target/release/bowser
 ```
 
 Use the optional compositor and Wayland tests only on a dedicated Xvfb display. They start and stop their own X11 compositor and a nested Weston desktop. The Wayland test runs Bowser without `DISPLAY`. The full run checks browser controls, layouts, dragging between windows, website and app storage, downloads, extensions, private browsing, profile restore, keyring access, OCR, local agent commands, update fallback and recovery. See the test output for any checks skipped due to missing services.
