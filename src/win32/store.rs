@@ -2,7 +2,7 @@
 //! handler here. Only the trusted Bowser settings host can approve a matching one-shot review.
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use crate::{app::{App, AppRef}, chrome_host::{json::Json, protocol::PanelFields}, crx_fetch::StoreSource, internal_page::InternalPage, store};
+use crate::{app::{App, AppRef}, chrome_host::protocol::PanelFields, crx_fetch::StoreSource, internal_page::InternalPage, store};
 
 #[derive(Default)]
 struct State {
@@ -250,7 +250,7 @@ pub(crate) fn apply_download_requests(owner: HWND, app: &AppRef) {
 }
 
 pub(crate) fn listing_button_json() -> String {
-    Json::object(|out| { out.int("v", 1); out.string("t", "extbtn"); out.bool("on", true); out.uint("n", 0); out.string("name", "Add to Bowser"); out.bool("store", true); })
+    crate::chrome_host::extensions_page::listing_button_json()
 }
 
 #[cfg(test)]

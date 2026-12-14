@@ -140,10 +140,17 @@ impl Drop for Stage {
     }
 }
 
-pub(super) fn unpack(profile: &Path, crx: &[u8]) -> Result<(Inspection, Files), String> {
+pub(super) fn unpack(
+    profile: &Path,
+    crx: &[u8],
+    expected: Option<&str>,
+) -> Result<(Inspection, Files), String> {
     use ring::rand::{SecureRandom, SystemRandom};
-    let verified = crate::crx::verify_crx3_declared(crx)
-        .map_err(|e| format!("Cannot verify the package. {e}"))?;
+    let verified = match expected {
+        Some(id) => crate::crx::verify_crx3(crx, id),
+        None => crate::crx::verify_crx3_declared(crx),
+    }
+    .map_err(|e| format!("Cannot verify the package. {e}"))?;
     let mut nonce = [0u8; 16];
     SystemRandom::new()
         .fill(&mut nonce)

@@ -1,4 +1,4 @@
-//! Filter lists, suggestions and feed requests. Only feeds allow a plain HTTP hop.
+//! Filter lists, suggestions, feeds, translation and extension packages.
 //! Check and pin each hop separately, including redirects. No cookies or user curl options.
 use crate::blocker::fetch::{self, Deadline, FetchError};
 use std::{
@@ -40,20 +40,61 @@ pub(crate) fn request(
     deadline: Deadline,
     form: Option<&[u8]>,
 ) -> Result<Reply, FetchError> {
+    let response = send(url, limit, deadline, form, None)?;
+    match response.status {
+        200 => Ok(Reply::Body(response.body)),
+        301 | 302 | 303 | 307 | 308 if !response.redirect.is_empty() => {
+            Ok(Reply::Redirect(response.redirect))
+        }
+        other => Err(FetchError::Status(other)),
+    }
+}
+
+pub(crate) struct Response {
+    pub status: u32,
+    pub redirect: String,
+    pub body: Vec<u8>,
+}
+
+/// The store caller needs the status and a bounded error excerpt for protocol errors.
+/// Only the validated update-service headers are passed to curl.
+pub(crate) fn store_get(
+    url: &url::Url,
+    limit: usize,
+    deadline: Deadline,
+    headers: &str,
+) -> Result<Response, FetchError> {
+    send(url, limit, deadline, None, Some(headers))
+}
+
+fn send(
+    url: &url::Url,
+    limit: usize,
+    deadline: Deadline,
+    form: Option<&[u8]>,
+    store: Option<&str>,
+) -> Result<Response, FetchError> {
     let (port, proto) = match url.scheme() {
         "https" => (443, "=https"),
         "http" => (80, "=http"),
         _ => return Err(FetchError::Network),
     };
+    let host = url.host_str().ok_or(FetchError::PrivateAddress)?;
+    // The shared store tests use a local HTTP server with a random port.
+    let local_test = cfg!(test) && store.is_some() && host == "127.0.0.1" && url.scheme() == "http";
     if !url.username().is_empty()
         || url.password().is_some()
-        || url.port().is_some()
+        || (url.port().is_some() && !local_test)
         || url.as_str().len() > fetch::MAX_URL_BYTES
     {
         return Err(FetchError::Network);
     }
-    let host = url.host_str().ok_or(FetchError::PrivateAddress)?;
-    let ips = fetch::resolve_public_by(host, deadline)?;
+    let ips = if local_test {
+        vec![std::net::Ipv4Addr::LOCALHOST.into()]
+    } else {
+        fetch::resolve_public_by(host, deadline)?
+    };
+    let port = url.port().unwrap_or(port);
     let mut resolve = format!("{host}:{port}:");
     for (i, ip) in ips.iter().take(8).enumerate() {
         if i != 0 {
@@ -88,6 +129,15 @@ pub(crate) fn request(
         "--write-out",
         "\n%{http_code} %{redirect_url}",
     ]);
+    if let Some(headers) = store {
+        command.args([
+            "--user-agent",
+            concat!("Bowser-CrxFetch/", env!("CARGO_PKG_VERSION")),
+        ]);
+        for line in headers.lines() {
+            command.args(["--header", line]);
+        }
+    }
     if form.is_some() {
         command.args(["--data-binary", "@-", "--url", url.as_str()]);
     } else {
@@ -126,17 +176,15 @@ pub(crate) fn request(
         .ok()
         .and_then(|s| s.split_once(' '))
         .ok_or(FetchError::Network)?;
-    match status.parse::<u32>().map_err(|_| FetchError::Network)? {
-        200 => {
-            if at > limit {
-                return Err(FetchError::TooLarge);
-            }
-            data.truncate(at);
-            Ok(Reply::Body(data))
-        }
-        301 | 302 | 303 | 307 | 308 if !next.is_empty() && next.len() <= fetch::MAX_URL_BYTES => {
-            Ok(Reply::Redirect(next.to_owned()))
-        }
-        other => Err(FetchError::Status(other)),
+    let status = status.parse().map_err(|_| FetchError::Network)?;
+    if at > limit || next.len() > fetch::MAX_URL_BYTES {
+        return Err(FetchError::TooLarge);
     }
+    let redirect = next.to_owned();
+    data.truncate(at);
+    Ok(Response {
+        status,
+        redirect,
+        body: data,
+    })
 }

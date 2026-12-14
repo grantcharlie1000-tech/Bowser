@@ -157,7 +157,7 @@ impl Browser {
                         .borrow()
                         .snapshot_for_toolbar()
                         .json(),
-                    self.shared.extensions.button(state.private),
+                    self.shared.extensions.button(state.private, &url),
                     pair,
                 ]
             }

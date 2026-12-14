@@ -7,6 +7,7 @@
 // asks first in the row, and installing goes through Bowser's own folder or file picker and the native
 // confirmation that lists what the manifest declares.
 import { el, icon } from './dom';
+import { LINUX } from './platform';
 import { textButton } from './panels/kit';
 import { glyphTile } from './settings-tiles';
 import { setTip } from './tooltip';
@@ -69,6 +70,11 @@ export function mountExtensionsSection(options: ExtensionsSectionOptions): Exten
   box.setAttribute('aria-labelledby', heading.id);
   box.setAttribute('aria-busy', 'true');
   group.append(head, box, local);
+  if (LINUX) {
+    const help = el('p', 'sp-desc sp-ext-help');
+    help.textContent = 'Linux supports content scripts, styles, local storage, popups and options. Bowser checks compatibility before installation. Reload open sites after a change.';
+    group.append(help);
+  }
   root.append(group);
 
   const sendInstall = (command: PanelFields = INSTALL_COMMAND): void => {

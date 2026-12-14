@@ -188,6 +188,10 @@ pub fn button_json(popups: &[&str]) -> String {
     })
 }
 
+pub(crate) fn listing_button_json() -> String {
+    Json::object(|out| { out.int("v", 1); out.string("t", "extbtn"); out.bool("on", true); out.uint("n", 0); out.string("name", "Add to Bowser"); out.bool("store", true); })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

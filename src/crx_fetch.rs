@@ -33,11 +33,16 @@
 //! never claims to be Google Chrome.
 
 use std::{
-    ffi::c_void, fmt, path::Path,
+    fmt, path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use url::{Position, Url};
+use url::Url;
+#[cfg(windows)]
+use std::ffi::c_void;
+#[cfg(windows)]
+use url::Position;
+#[cfg(windows)]
 use windows::{
     Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
@@ -74,6 +79,10 @@ const MAX_REDIRECTS: u32 = 5;
 const ID_LEN: usize = 32;
 /// How much of an error body is kept for diagnostics.
 const ERROR_BODY_BYTES: usize = 200;
+pub const BROWSE_URL: &str = "https://chromewebstore.google.com/category/extensions";
+/// The public Edge Add-ons home page.
+pub const EDGE_BROWSE_URL: &str = "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home";
+
 const CHROME_WEB_STORE_HOST: &str = "chromewebstore.google.com";
 const OLD_STORE_HOST: &str = "chrome.google.com";
 /// Microsoft Edge Add-ons: listings, and the update service its packages come from. It answers the
@@ -397,7 +406,7 @@ fn arch() -> &'static str {
 /// `&` and escaped as one value). `prod` is `chromiumcrx`, the value an unbranded Chromium build
 /// sends (`chromecrx` is the Google Chrome build's). `v=0.0.0.0` is what Chromium sends for an
 /// extension that is not installed yet. `prodversion` is the browser's version in Chromium; here it
-/// is the WebView2 runtime that will run the extension.
+/// uses the WebView2 runtime version on Windows and Bowser’s own version on Linux.
 ///
 /// `acceptformat` is `crx3`, not Chromium's `crx3,puff`, since this module cannot apply a `puff`
 /// package and should not advertise one. The server answers with an update manifest, never the CRX.
@@ -421,7 +430,7 @@ fn request_url(
     ))
     .map_err(|_| FetchError::Network("bad endpoint".into()))?;
     url.query_pairs_mut()
-        .append_pair("os", "win")
+        .append_pair("os", if cfg!(windows) { "win" } else { "linux" })
         .append_pair("arch", arch())
         .append_pair("prod", PROD)
         .append_pair("prodchannel", PRODCHANNEL)
@@ -468,8 +477,10 @@ fn redirect_target(endpoint: &Endpoint, current: &Url, location: &str, hashed: b
 // WinHTTP (same pattern as `updater.rs`: manual redirects, same timeouts, capped streaming read)
 // ---------------------------------------------------------------------------------------------
 
+#[cfg(windows)]
 struct Handle(*mut c_void);
 
+#[cfg(windows)]
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -481,10 +492,12 @@ impl Drop for Handle {
     }
 }
 
+#[cfg(windows)]
 fn net(what: &str, error: windows::core::Error) -> FetchError {
     FetchError::Network(format!("{what}: {error}"))
 }
 
+#[cfg(windows)]
 fn status(request: *mut c_void) -> Result<u32, FetchError> {
     let mut code = 0u32;
     let mut len = 4u32;
@@ -503,6 +516,7 @@ fn status(request: *mut c_void) -> Result<u32, FetchError> {
     Ok(code)
 }
 
+#[cfg(windows)]
 fn location(request: *mut c_void) -> Result<String, FetchError> {
     let mut len = 0u32;
     // SAFETY: a null buffer asks for the required length.
@@ -535,6 +549,7 @@ fn location(request: *mut c_void) -> Result<String, FetchError> {
     Ok(String::from_utf16_lossy(&buffer[..len as usize / 2]))
 }
 
+#[cfg(windows)]
 fn read_chunk(request: *mut c_void, buffer: &mut [u8]) -> Result<usize, FetchError> {
     let mut read = 0u32;
     // SAFETY: `buffer` is valid for `buffer.len()` bytes.
@@ -551,6 +566,7 @@ fn read_chunk(request: *mut c_void, buffer: &mut [u8]) -> Result<usize, FetchErr
 }
 
 /// At most [`ERROR_BODY_BYTES`] bytes of the response body, for error reports.
+#[cfg(windows)]
 fn read_error_body(request: *mut c_void) -> Vec<u8> {
     let mut body = vec![0u8; ERROR_BODY_BYTES];
     let mut filled = 0;
@@ -613,8 +629,14 @@ fn transfer_cancellable(
     transfer_checked(endpoint, start, headers, max_bytes, cancelled, false, sink)
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::transfer_checked;
+
 /// [`transfer_cancellable`], where `hashed` says the caller checks the body against a hash from the
 /// HTTPS manifest, so an endpoint that serves packages over plain HTTP may be followed there.
+#[cfg(windows)]
 fn transfer_checked(
     endpoint: &Endpoint, start: &Url, headers: Option<&str>, max_bytes: u64,
     cancelled: Option<&AtomicBool>, hashed: bool, sink: &mut dyn FnMut(&[u8]),
@@ -2342,6 +2364,7 @@ mod tests {
     /// Explicit network diagnostic, not a compatibility verdict. Uses the installed runtime, never
     /// a Chrome version or user-agent. Each selected current listing is requested exactly once.
     #[test]
+    #[cfg(windows)]
     #[ignore = "live network and installed WebView2 runtime; run explicitly on a disposable runner"]
     fn live_current_mv3_store_downloads() {
         use webview2_com::{CoTaskMemPWSTR, Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString};

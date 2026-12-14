@@ -21,7 +21,7 @@ pub mod currency;
 pub mod commands;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod crx;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod crx_fetch;
 #[cfg(windows)]
 pub mod store;

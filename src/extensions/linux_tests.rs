@@ -166,12 +166,15 @@ fn signed_package_is_staged_privately_and_always_cleaned_up() {
         .unwrap();
     z.write_all(b"document.title='Hello'").unwrap();
     let zip = z.finish().unwrap().into_inner();
-    let (mut bytes, _, _) = crate::crx::tests::signed_crx_for_tests(&zip);
+    let (mut bytes, id, _) = crate::crx::tests::signed_crx_for_tests(&zip);
     let stage = Sandbox::new();
-    let (inspection, files) = source::unpack(&stage.0, &bytes).unwrap();
+    let (inspection, files) = source::unpack(&stage.0, &bytes, None).unwrap();
     let package = Package::validate(inspection.manifest, files).unwrap();
     assert_eq!(package.manifest.name, "Signed example");
+    let store = Package::from_store(&stage.0, &id, &bytes).unwrap();
+    assert_eq!(store.id, package.id);
+    assert!(Package::from_store(&stage.0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &bytes).is_err());
     *bytes.last_mut().unwrap() ^= 1;
-    assert!(source::unpack(&stage.0, &bytes).is_err());
+    assert!(source::unpack(&stage.0, &bytes, None).is_err());
     assert_eq!(fs::read_dir(&stage.0).unwrap().count(), 0);
 }

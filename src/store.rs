@@ -4,9 +4,7 @@ use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, AtomicU64, Atomi
 use crate::{crx_fetch, extensions::{self, PreparedInstall, Manifest}};
 
 pub const SOURCE_MARKER: &str = "bowser-store-source.txt";
-pub const BROWSE_URL: &str = "https://chromewebstore.google.com/category/extensions";
-/// Edge Add-ons' extension home: packages built for Microsoft Edge, which WebView2 is.
-pub const EDGE_BROWSE_URL: &str = "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home";
+pub use crate::crx_fetch::{BROWSE_URL, EDGE_BROWSE_URL};
 
 pub struct CatalogueEntry {
     pub id: &'static str, pub name: &'static str, pub description: &'static str,

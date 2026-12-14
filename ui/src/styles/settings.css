@@ -1696,6 +1696,11 @@
   margin-top: var(--bw-space-1);
 }
 
+.sp-ext-help {
+  margin: var(--bw-space-2) var(--sp-row-x) 0;
+  white-space: normal;
+}
+
 .sp-ext-local > .bw-button:not(:hover, :active, :focus-visible) {
   border-color: transparent;
   background-color: transparent;

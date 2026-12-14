@@ -152,10 +152,15 @@ impl Package {
     pub fn prepare(profile: &Path, path: &Path, crx: bool) -> Result<Self, String> {
         let (inspection, files) = if crx {
             let data = source::read_file(path, MAX_ARCHIVE).map_err(|e| e.to_string())?;
-            source::unpack(profile, &data)?
+            source::unpack(profile, &data, None)?
         } else {
             source::load(path).map_err(|e| e.to_string())?
         };
+        Self::validate(inspection.manifest, files)
+    }
+
+    pub fn from_store(profile: &Path, id: &str, data: &[u8]) -> Result<Self, String> {
+        let (inspection, files) = source::unpack(profile, data, Some(id))?;
         Self::validate(inspection.manifest, files)
     }
 
@@ -583,5 +588,5 @@ impl Catalog {
 }
 
 #[cfg(test)]
-#[path="linux_tests.rs"]
+#[path = "linux_tests.rs"]
 mod tests;

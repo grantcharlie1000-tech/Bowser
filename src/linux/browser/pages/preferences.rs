@@ -285,6 +285,8 @@ impl Browser {
                 Action::Profile(profile) => self.profile_command(view, profile),
                 other => self.answer(view, self.settings_action(other)),
             }
+        } else if let Some(url) = extensions::store_url(&f) {
+            self.open_link(url, true);
         } else if let Some(action) = host::extensions_page::map_command(&f) {
             self.extension_command(view, action);
         } else if let Some(action) = host::passwords_page::map_command(&f) {

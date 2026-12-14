@@ -122,8 +122,11 @@ impl Runtime {
         }
     }
 
-    pub(super) fn button(&self, private: bool) -> String {
+    pub(super) fn button(&self, private: bool, url: &str) -> String {
         let catalog = self.catalog.borrow();
+        if !private && catalog.error.is_none() && crate::crx_fetch::parse_listing_url(url).is_ok() {
+            return wire::listing_button_json();
+        }
         let names = catalog
             .active()
             .filter(|p| !private && p.popup.is_some())
@@ -150,6 +153,12 @@ impl Browser {
     pub(super) fn extensions_button(self: &Rc<Self>) {
         if self.private(self.active()) {
             return;
+        }
+        if let Some(view) = self.view()
+            && let Some(url) = view.uri()
+            && let Ok((store, id)) = crate::crx_fetch::parse_listing_url(&url)
+        {
+            return self.store_install(&view, store, id);
         }
         let popups = self
             .shared
@@ -252,5 +261,54 @@ impl Browser {
             Ok(()) => self.changed_extensions(view, ack),
             Err(e) => self.send_extensions(view, Ack::Failed, &e),
         }
+    }
+}
+
+pub(super) fn store_url(f: &crate::chrome_host::protocol::PanelFields) -> Option<Url> {
+    if f.on.is_some()
+        || f.id.is_some()
+        || f.parent.is_some()
+        || f.before.is_some()
+        || f.n.is_some()
+        || f.url.is_some()
+    {
+        return None;
+    }
+    let target = match (f.a.as_str(), f.text.as_deref()) {
+        ("storeopen", None) | ("storebrowse", Some("chrome") | None) => {
+            crate::crx_fetch::BROWSE_URL
+        }
+        ("storebrowse", Some("edge")) => crate::crx_fetch::EDGE_BROWSE_URL,
+        _ => return None,
+    };
+    Url::parse(target).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chrome_host::protocol::PanelFields;
+
+    #[test]
+    fn store_buttons_only_open_the_two_built_in_locations() {
+        let mut f = PanelFields {
+            a: "storeopen".into(),
+            ..PanelFields::default()
+        };
+        assert_eq!(
+            store_url(&f).unwrap().host_str(),
+            Some("chromewebstore.google.com")
+        );
+        f.a = "storebrowse".into();
+        f.text = Some("edge".into());
+        assert_eq!(
+            store_url(&f).unwrap().host_str(),
+            Some("microsoftedge.microsoft.com")
+        );
+        f.url = Some("https://example.org".into());
+        assert!(store_url(&f).is_none());
+        f.url = None;
+        f.text = Some("https://example.org".into());
+        assert!(store_url(&f).is_none());
     }
 }
