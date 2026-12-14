@@ -1,5 +1,6 @@
 """Run with dbus-run-session -- xvfb-run -a python3 tests/linux_smoke.py [binary]."""
 import contextlib
+import csv
 import hashlib
 import http.server
 import json
@@ -316,6 +317,74 @@ def visit(url):
     key("ctrl+l")
     xdo("type", "--delay", "3", "--", url)
     key("Return")
+
+
+def recovery_test(root, base):
+    data = root / "Recovery"
+    with start("--data-dir", data, base + "/other.html") as proc:
+        window(proc, "Agent other")
+        key("ctrl+shift+w")
+    previous = (data / "session.txt").read_bytes()
+    slot = data / "session-windows/123-456"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        slot.mkdir(parents=True)
+        (slot / "session.txt").write_bytes(previous)
+        reopen = [BROWSER, "--data-dir", data, "--new-window", "--restore-window", slot.name]
+        subprocess.run(reopen, check=True, timeout=10)
+        window(proc, "Agent other")
+        key("ctrl+shift+w")
+        until(lambda: not slot.exists(), "closed secondary session")
+        window(proc, "Agent fixture")
+        assert subprocess.run(reopen, timeout=10, capture_output=True).returncode != 0
+        key("ctrl+shift+w")
+    print("Restored a saved window exactly once in an open profile", flush=True)
+
+
+def diagnostics_test(root, base):
+    home = root / "Bench"
+    runtime = home / "temp"
+    runtime.mkdir(parents=True)
+    env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "TMPDIR": str(runtime)}
+    env.pop("BOWSER_DATA_DIR", None)
+    log = home / "events.csv"
+    profile = home / "network"
+    fixture = (FIXTURES.parents[2] / "benchmarks/fixtures/light.html").resolve()
+    with start("--benchmark-log", log, "--benchmark-url", fixture.as_uri(),
+               "--benchmark-user-data-dir", profile, "--benchmark-tracking-prevention", "strict",
+               "--benchmark-memory-pressure", "on", env=env) as proc:
+        window(proc, "BOWSER_BENCH_READY_LIGHT")
+        until(lambda: "page_usable," in log.read_text(), "recorded fixture readiness")
+        key("ctrl+shift+w")
+    rows = list(csv.DictReader(log.read_text().splitlines()))
+    names = [row["event"] for row in rows]
+    assert names[0] == "process_start" and names[-1] == "process_exit", names
+    assert {"window_visible", "engine_ready", "submitted", "navigation_started",
+            "navigation_completed", "page_usable"}.issubset(names), names
+    assert all(None not in row and None not in row.values() for row in rows)
+    times = [float(row["elapsed_ms"]) for row in rows]
+    assert times == sorted(times)
+    assert (profile / "WebKit").is_dir()
+    assert not list(runtime.glob("bowser-benchmark-data-*"))
+    assert not (home / "data/Bowser").exists()
+
+    diagnostic = home / "diagnostic.csv"
+    data = home / "work"
+    with start("--data-dir", data, "--diagnostic-log", diagnostic, "--diagnostic-interaction",
+               "--diagnostic-detail", base + "/page.html?sensitive=never-log-this", env=env) as proc:
+        window(proc, "Agent fixture")
+        key("ctrl+l")
+        until(lambda: "address_focus," in diagnostic.read_text(), "recorded address focus")
+        key("ctrl+shift+w")
+    report = diagnostic.read_text()
+    assert "process_memory," in report and "never-log-this" not in report and "Agent fixture" not in report
+    assert base not in report and str(data) not in report
+    for flag in ("--benchmark-log", "--diagnostic-log"):
+        for reserved in ("Bowser", "Bowser-Dev"):
+            result = subprocess.run([BROWSER, flag, home / "bad.csv", "--data-dir",
+                                     home / "data" / reserved], env=env, capture_output=True, timeout=5)
+            assert result.returncode != 0 and not (home / "bad.csv").exists()
+    print("Isolated benchmark, fixture timing, diagnostics, redaction and cleanup passed", flush=True)
 
 
 def update_test(root, base):
@@ -1304,6 +1373,8 @@ if __name__ == "__main__":
         os.environ["XDG_DATA_HOME"] = str(Path(temp) / "xdg")
         url = f"http://127.0.0.1:{server.server_port}"
         agent_test(Path(temp), url)
+        recovery_test(Path(temp), url)
+        diagnostics_test(Path(temp), url)
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)

@@ -315,6 +315,7 @@ impl Browser {
         if cfg!(debug_assertions) && std::env::var_os("BOWSER_UI_DEBUG").is_some() {
             eprintln!("Bowser: HTML controls ready");
         }
+        self.shared.trace.event("html_chrome_ready");
     }
 
     pub(super) fn stack_toolbar(&self, zen: bool) {

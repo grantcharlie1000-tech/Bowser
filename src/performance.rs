@@ -409,8 +409,20 @@ impl LaunchOptions {
         )?;
         options.data_dir = data_dir;
         options.data_dir_ephemeral = ephemeral;
+        #[cfg(target_os = "linux")]
+        if let Some(log) = options.benchmark_log.as_ref().or(options.diagnostic_log.as_ref()) {
+            let real = real_root.as_ref().ok_or("Cannot resolve the regular profile directory")?;
+            let output = std::path::absolute(log).map_err(|e| e.to_string())?;
+            for root in [real.clone(), real.with_file_name("Bowser-Dev")] {
+                for path in [Some(&output), options.data_dir.as_ref(), options.user_data_dir.as_ref()].into_iter().flatten() {
+                    if profile_contains(&root, path)? {
+                        return Err("Use an isolated directory for benchmarks and diagnostics".into());
+                    }
+                }
+            }
+        }
         if let Some(profile) = &options.user_data_dir {
-            if options.benchmark_tracking_prevention.is_some() {
+            if cfg!(windows) && options.benchmark_tracking_prevention.is_some() {
                 let local_app_data = local_app_data.ok_or_else(|| {
                     "Cannot safely compare the benchmark profile without LOCALAPPDATA".to_owned()
                 })?;
@@ -683,7 +695,10 @@ fn windows_path_keys_equal_paths(left: &Path, right: &Path) -> bool {
 }
 
 fn ensure_benchmark_profile(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
     const OWNER: &str = "Bowser benchmark WebView2 profile v1\n";
+    #[cfg(target_os = "linux")]
+    const OWNER: &str = "Bowser benchmark WebKitGTK profile v1\n";
     let marker = path.join(".bowser-benchmark-profile");
     if path.exists() {
         if std::fs::read_to_string(&marker).ok().as_deref() == Some(OWNER) {

@@ -1,6 +1,7 @@
-//! GTK owns the browser controls. Only website content runs in a WebKit process.
+//! GTK owns the top-level windows. Trusted controls and websites run in separate WebKit contexts.
 mod agent_host;
 mod browser;
+mod diagnostics;
 mod engine;
 pub(crate) mod fetch;
 mod model;
@@ -29,39 +30,60 @@ fn storage_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn prepare(options: &LaunchOptions) -> Result<(), String> {
-    if options.benchmark_log.is_some()
-        || options.diagnostic_log.is_some()
-        || options.restore_window.is_some()
-    {
-        return Err(
-            "Windows benchmark, diagnostic and window recovery options are unavailable on Linux"
-                .into(),
-        );
-    }
+fn prepare(options: &LaunchOptions) -> Result<Option<TemporaryRoot>, String> {
+    let mut temporary = None;
     if let Some(dir) = options.data_dir.as_ref() {
-        create_dir(dir)?;
+        if options.data_dir_ephemeral {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| e.to_string())?;
+            temporary = Some(TemporaryRoot(dir.clone()));
+        } else {
+            create_dir(dir)?;
+        }
         profile::set_data_root(dir.clone()).map_err(|e| e.to_string())?;
     }
     let root = profile::app_data_dir().ok_or("Set HOME, XDG_DATA_HOME or --data-dir")?;
     create_dir(&root)?;
     profile::set_dev_launch(options.dev);
-    if options.agent || options.dev {
+    let isolated =
+        options.agent || options.benchmark_log.is_some() || options.diagnostic_log.is_some();
+    if isolated || options.dev {
         // Check the actual directory too, after following symlinks and '..'.
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let real = profile::real_app_data_dir().ok_or("Cannot locate the regular profile")?;
+        let web = options
+            .user_data_dir
+            .as_ref()
+            .map(|p| p.canonicalize())
+            .transpose()
+            .map_err(|e| e.to_string())?;
         for path in [real.clone(), real.with_file_name("Bowser-Dev")] {
-            if (options.agent || path == real)
-                && path.canonicalize().is_ok_and(|p| root.starts_with(p))
+            if (isolated || path == real)
+                && path.canonicalize().is_ok_and(|p| {
+                    root.starts_with(&p) || web.as_ref().is_some_and(|w| w.starts_with(&p))
+                })
             {
                 return Err("Refusing to use a browser profile for this launch".into());
             }
         }
     }
-    Ok(())
+    Ok(temporary)
+}
+
+struct TemporaryRoot(std::path::PathBuf);
+
+impl Drop for TemporaryRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 pub fn run(options: LaunchOptions) -> Result<(), String> {
+    let _temporary = prepare(&options)?;
+    let trace = diagnostics::Log::new(&options)
+        .map_err(|e| format!("Cannot create the Linux timing log: {e}"))?;
     updates::activate(&options);
     gtk::init().map_err(|e| format!("Cannot open the GTK display. Start Bowser from a graphical session or use xvfb-run. {e}"))?;
     let root = profile::app_data_dir().ok_or("Cannot find the data directory")?;
@@ -72,5 +94,9 @@ pub fn run(options: LaunchOptions) -> Result<(), String> {
         )?;
         return agent_host::serve(&root, addr);
     }
-    browser::run(&root, options)
+    let result = browser::run(&root, options, trace.clone());
+    trace
+        .finish()
+        .map_err(|e| format!("Cannot save Linux timing log: {e}"))?;
+    result
 }

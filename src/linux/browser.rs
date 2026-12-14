@@ -1,4 +1,4 @@
-use super::{engine, model::Model};
+use super::{diagnostics::Log, engine, model::Model};
 use crate::{
     history_retention, internal_page,
     performance::LaunchOptions,
@@ -61,6 +61,9 @@ mod update_ui;
 mod video;
 
 struct Shared {
+    trace: Log,
+    benchmark: bool,
+    benchmark_pressure: bool,
     extensions: Rc<extensions::Runtime>,
     pages: super::page_memory::PageContext,
     ui: Option<super::ui::Context>,
@@ -98,7 +101,8 @@ struct Shared {
     _lock: std::fs::File,
 }
 
-pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
+pub(super) fn run(root: &Path, options: LaunchOptions, trace: Log) -> Result<(), String> {
+    let dev = options.dev;
     let _ = profile::sweep_stale_guests(root);
     let profile = if options.guest {
         Profile::guest_in(root)
@@ -126,22 +130,27 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     let channel = super::updates::Channel::installed(&options);
-    let mut args = vec![
-        "bowser".to_owned(),
-        if options.new_window { "new" } else { "open" }.to_owned(),
-    ];
+    let launch = match &options.restore_window {
+        Some(id) => format!("restore-{id}"),
+        None if options.new_window => "new".to_string(),
+        None => "open".to_string(),
+    };
+    let mut args = vec!["bowser".to_owned(), launch];
     args.extend(
         options
-            .open_url
-            .into_iter()
-            .chain(options.more_urls)
-            .map(String::from),
+            .benchmark_url
+            .iter()
+            .chain(&options.open_url)
+            .chain(&options.more_urls)
+            .map(ToString::to_string),
     );
     let state = Rc::new(OnceCell::new());
     let data = state.clone();
     app.connect_command_line(move |app, cmd| {
         let mut args = cmd.arguments().into_iter().skip(1);
-        let new = args.next().is_some_and(|s| s == "new");
+        let mode = args.next().unwrap_or_default();
+        let new = mode == "new";
+        let restore = mode.to_str().and_then(|s| s.strip_prefix("restore-"));
         let urls = args
             .filter_map(|s| Url::parse(s.to_str()?).ok())
             .filter(|url| {
@@ -152,10 +161,25 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
             .collect::<Vec<_>>();
         let result = (|| -> Result<(), String> {
             if data.get().is_none() {
-                let shared = Shared::new(profile.clone(), channel.clone())?;
+                let shared =
+                    Shared::new(profile.clone(), channel.clone(), &options, trace.clone())?;
                 let _ = data.set(shared);
             }
             let shared = data.get().unwrap();
+            if let Some(id) = restore {
+                if shared.profile.is_guest()
+                    || !session::valid_slot_id(id)
+                    || !session::stale_slots(&shared.profile.session_dir())
+                        .iter()
+                        .any(|slot| slot == id)
+                {
+                    return Err("No closed window has that session ID.".into());
+                }
+                if shared.windows.borrow().is_empty() {
+                    shared.window(app, vec![], None)?;
+                }
+                return shared.window(app, vec![], Some(id.to_owned()));
+            }
             let current = shared
                 .windows
                 .borrow()
@@ -169,7 +193,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
             } else {
                 let initial = shared.windows.borrow().is_empty();
                 shared.window(app, urls, None)?;
-                if initial && !shared.profile.is_guest() {
+                if initial && !shared.profile.is_guest() && !shared.benchmark {
                     for slot in session::stale_slots(&shared.profile.session_dir())
                         .into_iter()
                         .take(session::MAX_WINDOW_SLOTS)
@@ -212,7 +236,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
             .get()
             .and_then(|s| profile::profile_command(&s.profile, false, []))
             .ok_or("Cannot find Bowser to restart it.")?;
-        if options.dev {
+        if dev {
             command.arg("--dev");
         }
         return Err(format!("Cannot restart Bowser: {}", command.exec()));
@@ -225,7 +249,12 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
 }
 
 impl Shared {
-    fn new(profile: Profile, channel: Option<super::updates::Channel>) -> Result<Rc<Self>, String> {
+    fn new(
+        profile: Profile,
+        channel: Option<super::updates::Channel>,
+        options: &LaunchOptions,
+        trace: Log,
+    ) -> Result<Rc<Self>, String> {
         let lock = std::fs::File::open(profile.root()).map_err(|e| e.to_string())?;
         fs2::FileExt::try_lock_exclusive(&lock)
             .map_err(|_| "This profile is open in another session")?;
@@ -251,8 +280,18 @@ impl Shared {
             settings.spoiler.enabled && settings.spoiler.feed,
             channel.is_some(),
         );
-        let network = engine::session((!profile.is_guest()).then_some(profile.root()))?;
-        engine::tracking(&network, settings.tracking_prevention);
+        let storage = options.user_data_dir.as_deref().unwrap_or(profile.root());
+        let network = engine::session((!profile.is_guest()).then_some(storage))?;
+        use crate::performance::TrackingPreventionLevel;
+        engine::tracking(
+            &network,
+            match options.benchmark_tracking_prevention {
+                Some(TrackingPreventionLevel::Balanced) => settings::TrackingLevel::Balanced,
+                Some(TrackingPreventionLevel::Strict) => settings::TrackingLevel::Strict,
+                None => settings.tracking_prevention,
+            },
+        );
+        trace.event("engine_ready");
         let mut blocker =
             crate::blocker::BlockerState::load(profile.root(), &settings.blocker_allow);
         blocker.apply_settings(&settings);
@@ -263,6 +302,9 @@ impl Shared {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
         let shared = Rc::new(Self {
+            trace,
+            benchmark: options.benchmark_log.is_some(),
+            benchmark_pressure: options.benchmark_memory_pressure,
             extensions: extensions::Runtime::new(&profile),
             pages: super::page_memory::PageContext::new(profile.root()),
             ui: crate::chrome_host::ui_mode(std::env::var("BOWSER_UI").ok().as_deref(), true)
@@ -342,7 +384,7 @@ impl Shared {
         } else {
             session::slot_dir(&dir, &slot.unwrap_or_else(session::new_slot_id))
         };
-        let (store, offer) = if self.profile.is_guest() {
+        let (store, offer) = if self.profile.is_guest() || self.benchmark {
             (None, None)
         } else {
             let (mut store, offer) =
@@ -373,6 +415,8 @@ impl Shared {
         self.windows.borrow_mut().push(browser.clone());
         browser.sync();
         browser.window.present();
+        self.trace.event("window_visible");
+        self.trace.detail(self.windows.borrow().len());
         browser.monitor_tabs(safe);
         if !urls.is_empty() {
             browser.launch(urls)
@@ -380,7 +424,7 @@ impl Shared {
             browser.message("Repeated crash. Press Enter in the address bar to reload this tab.");
             browser.focus_address();
         } else {
-            if primary {
+            if primary && !self.benchmark {
                 match start_page::startup_plan(&self.settings.borrow().start, false) {
                     start_page::StartupPlan::Homepage(url) => browser.startup(vec![url]),
                     start_page::StartupPlan::Pages(urls) => browser.startup(urls),
@@ -388,6 +432,7 @@ impl Shared {
                 }
             }
             if primary
+                && !self.benchmark
                 && self.ui.is_some()
                 && self.profile.import_offer_pending()
                 && browser.url().is_empty()
@@ -875,6 +920,11 @@ impl Browser {
     }
 
     fn focus_address(self: &Rc<Self>) {
+        if !self.private(self.active()) {
+            self.shared
+                .trace
+                .interaction("address_focus", self.active());
+        }
         self.reveal_address();
         if self.focus_controls() {
             return;
@@ -942,6 +992,9 @@ impl Browser {
     }
 
     fn select(self: &Rc<Self>, id: TabId) {
+        if !self.private(id) {
+            self.shared.trace.interaction("perf_tab_select_start", id);
+        }
         self.model.borrow_mut().select(id);
         self.switch();
     }
@@ -1153,6 +1206,9 @@ impl Browser {
     }
 
     fn navigate(self: &Rc<Self>, url: Url) {
+        if !self.private(self.active()) {
+            self.shared.trace.event("submitted");
+        }
         self.hide_suggestions();
         self.message("");
         if internal_page::is_internal(&url) && self.private(self.active()) {
@@ -1294,6 +1350,11 @@ impl Browser {
             .hexpand(true)
             .vexpand(true)
             .build();
+        if !private && !self.shared.profile.is_guest() {
+            let fixture = self.shared.benchmark
+                && (url.ends_with("/light.html") || url.ends_with("/demanding.html"));
+            self.shared.trace.watch(&view, id, fixture);
+        }
         self.shared.configure_content(&content, &view, private);
         self.apply_page_preferences(id, &view);
         if let Some(settings) = WebViewExt::settings(&view) {
@@ -1363,6 +1424,9 @@ impl Browser {
             move |view, event| {
                 if w.views.borrow().get(&id) != Some(view) {
                     return;
+                }
+                if !private && event == LoadEvent::Finished {
+                    w.shared.trace.detail(w.views.borrow().len());
                 }
                 if event == LoadEvent::Started {
                     if w.popout_for(id) {
@@ -1505,6 +1569,9 @@ impl Browser {
             self,
             move |v| {
                 if v.has_focus() {
+                    if !private {
+                        w.shared.trace.interaction("content_focus", id);
+                    }
                     w.pane_focus(id);
                 }
             }

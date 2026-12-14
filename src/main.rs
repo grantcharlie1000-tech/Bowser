@@ -302,7 +302,9 @@ fn main() -> ExitCode {
             println!("Bowser {}\n\
                 Usage: bowser [--data-dir /path] [--profile NAME | --guest] [--dev] [--new-window] [--open-url URL ...] [URL or file]\n\
                 bowser --agent --data-dir /path [--agent-port PORT]\n\
-                bowser --agent-call OP [--session NAME] [--agent-port PORT] [options]", env!("CARGO_PKG_VERSION"));
+                bowser --agent-call OP [--session NAME] [--agent-port PORT] [options]\n\
+                bowser --benchmark-log FILE [--benchmark-url FILE_URL] [--benchmark-user-data-dir DIR]\n\
+                bowser --diagnostic-log FILE --data-dir DIR [--diagnostic-detail] [--diagnostic-interaction]", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
     }
@@ -310,7 +312,6 @@ fn main() -> ExitCode {
         if options.agent_call.is_some() {
             return Ok(agent_client(&options));
         }
-        bowser::linux::prepare(&options)?;
         install_panic_hook();
         bowser::linux::run(options).map(|()| ExitCode::SUCCESS)
     });

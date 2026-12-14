@@ -98,7 +98,7 @@ impl Browser {
                 glib::ControlFlow::Break,
                 move || {
                     w.poll_reloads();
-                    w.check_sleep(false);
+                    w.check_sleep(w.shared.benchmark_pressure);
                     glib::ControlFlow::Continue
                 }
             ),
