@@ -71,11 +71,32 @@ impl Shared {
             settings::WebsiteAppearance::Dark => add(":root { color-scheme: dark !important; }"),
             settings::WebsiteAppearance::Auto => {}
         }
-        if s.force_dark_websites && s.website_appearance != settings::WebsiteAppearance::Light {
-            add(r#"@media (prefers-color-scheme: dark) {
-                html { color-scheme: only light !important; background:white; filter:invert(1) hue-rotate(180deg) !important; }
-                img, video, picture, canvas, svg, iframe {filter:invert(1) hue-rotate(180deg) !important;}
-            }"#);
+    }
+
+    pub(super) fn page_appearance(&self, content: &UserContentManager, view: Option<&WebView>) {
+        const DARK: &str = include_str!("force_dark.js");
+        const RESET: &str = "window[Symbol.for('bowser.forceDark')]?.()";
+        let enabled = self.settings.borrow().force_dark_websites;
+        if enabled {
+            content.add_script(&webkit6::UserScript::for_world(
+                DARK,
+                UserContentInjectedFrames::TopFrame,
+                webkit6::UserScriptInjectionTime::End,
+                reading::WORLD,
+                &["https://*/*", "http://*/*"],
+                &[],
+            ));
+        }
+        if let Some(view) = view
+            && view.uri().as_deref().and_then(engine::web_url).is_some()
+        {
+            view.evaluate_javascript(
+                if enabled { DARK } else { RESET },
+                Some(reading::WORLD),
+                None,
+                gio::Cancellable::NONE,
+                |_| {},
+            );
         }
     }
 

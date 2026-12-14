@@ -1048,7 +1048,15 @@ def appearance_test(root, base):
             window(proc, "Agent fixture")
             until(lambda: colour(chrome == "dark", False), "old page accent removed")
             key("ctrl+shift+w")
-    print("Independent website and browser themes, private preference and page accents passed", flush=True)
+        with (data / "settings.txt").open("a") as f:
+            f.write("force_dark_websites=true\n")
+        with start("--data-dir", data, base + "/appearance") as proc:
+            effect = "original" if website == "dark" else "inverted"
+            window(proc, f"Website {website} {effect}")
+            time.sleep(0.6)
+            window(proc, f"Website {website} {effect}")
+            key("ctrl+shift+w")
+    print("Independent website and browser themes, dark mode, private preference and page accents passed", flush=True)
 
 
 def settings_test(root, base):

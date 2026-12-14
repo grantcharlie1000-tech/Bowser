@@ -228,6 +228,7 @@ impl Browser {
             && let Some(content) = view.user_content_manager()
         {
             self.protect_app(&content, &view.uri().unwrap_or_default());
+            self.shared.page_appearance(&content, Some(&view));
         }
     }
 
@@ -244,6 +245,7 @@ impl Browser {
         };
         let content = webkit6::UserContentManager::new();
         self.protect_app(&content, &info.url);
+        self.shared.page_appearance(&content, None);
         let v = WebView::builder()
             .user_content_manager(&content)
             .network_session(&network)

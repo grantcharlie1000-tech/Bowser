@@ -1860,6 +1860,7 @@ impl Shared {
             self.settings.borrow().block_youtube_video_ads,
         );
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
+        self.page_appearance(content, Some(view));
         if !private && !self.profile.is_guest() {
             self.extensions.scripts(content, view);
             context::track_fields(content);
