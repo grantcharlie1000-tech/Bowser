@@ -196,6 +196,8 @@ Use the optional compositor and Wayland tests only on a dedicated Xvfb display. 
 
 To test a complete update and restart, set `BOWSER_TEST_UPGRADE` to the absolute path of another Bowser executable with the same version and a higher Linux revision. The [Linux workflow](../.github/workflows/linux.yml) builds this test file in a separate source directory. The test uses a temporary account directory and needs no public release.
 
+For the shared interface tests, run `npm ci`, `npm run build` and `npm test` in `ui`. With Playwright and its Chromium browser available, run `BOWSER_QA_PLATFORM=linux npm run qa` there to check the Linux controls, focus, contrast and small windows. These checks use the built HTML with sample data. The desktop tests above exercise the installed browser in WebKitGTK.
+
 ## Platform differences
 
 The default browser controls, internal pages and settings use Bowser's shared interface. The optional `BOWSER_UI=native` recovery interface has fewer controls. GTK handles file and permission dialogs. Window effects and positioning vary by window manager. WebKitGTK, GStreamer and installed codecs determine media and DRM support. A site or extension that depends on Chromium can behave differently. The Windows release and update tools are separate.

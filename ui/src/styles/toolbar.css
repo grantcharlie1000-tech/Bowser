@@ -339,6 +339,10 @@ html[data-scheme="dark"] #app {
   opacity: 1;
 }
 
+.pill :is(.omni, .omni-search-input):focus-visible {
+  box-shadow: inset 0 -2px var(--bw-focus);
+}
+
 .omni::selection {
   background: var(--bw-selection);
   color: inherit;
@@ -372,7 +376,7 @@ html[data-scheme="dark"] #app {
   color: var(--bw-text-2);
 }
 
-/* ---- Buttons inside the pill: 20px, round, 16px glyph ----
+/* ---- Buttons inside the pill: round, 16px glyph ----
    Quiet at rest (secondary colour), primary under the pointer or when pressed. The site button sits
    4px in, tucked into the corner, the same inset as the last trailing button (the pill's own end
    inset). Keyboard focus keeps the shared inset ring
@@ -384,6 +388,11 @@ html[data-scheme="dark"] #app {
     color var(--bw-dur-fast) var(--bw-ease-fade),
     opacity var(--bw-dur-fast) var(--bw-ease-fade),
     transform var(--bw-dur-fast) var(--bw-ease-out);
+}
+
+.pill > .bw-icon-btn:not(.tb-site) {
+  width: 24px;
+  height: 24px;
 }
 
 .pill .bw-icon-btn:is(:hover, :focus-visible, [aria-pressed="true"]) {

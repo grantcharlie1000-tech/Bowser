@@ -184,6 +184,10 @@ body:has(> #app.split-view.is-start) {
   color: var(--sp-field-ink-2);
 }
 
+#app.split-view.is-start .sp-find-input:focus-visible {
+  box-shadow: inset 0 -2px var(--bw-focus);
+}
+
 #app.split-view.is-start .sp-find-input::-webkit-search-cancel-button {
   appearance: none;
 }

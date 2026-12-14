@@ -60,6 +60,7 @@ const BRIDGE = `(() => {
   window.addEventListener('unhandledrejection', (e) => window.__qaErrors.push(String(e.reason)));
   window.__qaDeliver = (msg) => { for (const cb of listeners.slice()) cb({ data: msg }); };
   window.chrome = { webview: {
+    ${process.env.BOWSER_QA_PLATFORM === 'linux' ? "platform: 'linux'," : ''}
     addEventListener(type, cb) { if (type === 'message') listeners.push(cb); },
     removeEventListener(type, cb) { const i = listeners.indexOf(cb); if (i >= 0) listeners.splice(i, 1); },
     postMessage(wire) {

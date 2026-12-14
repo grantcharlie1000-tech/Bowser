@@ -166,6 +166,7 @@ export function mountPasswordsSection(options: PasswordsSectionOptions): Passwor
     const b = el('button');
     b.type = 'button';
     b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(filter === key));
     b.dataset.filter = key;
     const text = el('span');
     text.textContent = label;
@@ -777,7 +778,19 @@ export function mountPasswordsSection(options: PasswordsSectionOptions): Passwor
     neverBox.append(h, ul);
   }
 
-  root.append(off, saved.root, genGroup.root, moveGroup.root, addrGroup.root, cardGroup.root, prefsGroup.root);
+  const groups = [saved, genGroup, moveGroup, addrGroup, cardGroup, prefsGroup];
+  root.append(off, ...groups.map((g) => g.root));
+  // Opening an unrelated section must not prompt for the Linux keyring.
+  // A search or scroll can reveal this section without a navigation command.
+  const open = textButton('Open passwords and autofill', () => {
+    if (send(cmd.refresh())) open.disabled = true;
+  }, { icon: 'key' });
+  if (LINUX) {
+    off.hidden = false;
+    offText.textContent = 'Your desktop may ask you to unlock the keyring.';
+    off.append(open);
+    for (const g of groups) g.root.hidden = true;
+  }
 
   return {
     root,
@@ -787,8 +800,9 @@ export function mountPasswordsSection(options: PasswordsSectionOptions): Passwor
       snap = next;
       const enabled = next.available && !next.guest;
       off.hidden = enabled;
+      open.hidden = true;
       offText.textContent = next.guest ? 'Guest windows never save passwords, addresses or cards.' : 'Saved passwords could not be opened for this profile.';
-      for (const g of [saved, genGroup, moveGroup, addrGroup, cardGroup, prefsGroup]) g.root.hidden = !enabled;
+      for (const g of groups) g.root.hidden = !enabled;
       if (next.reveal) {
         const { id, value } = next.reveal;
         hideSecret(id);

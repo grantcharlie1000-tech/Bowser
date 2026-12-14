@@ -325,7 +325,7 @@
    centred in it. */
 .strip .tab.pinned,
 .strip .tab.pinned.active {
-  --pin-size: calc(var(--bw-tab-h) - 2 * 2px);
+  --pin-size: max(24px, var(--bw-tab-h) - 4px);
   flex: 0 0 var(--pin-size);
   width: var(--pin-size);
   min-width: 0;
@@ -422,6 +422,13 @@
   border-radius: var(--bw-r-pill);
   background: none;
   cursor: grab; /* the handle also picks the whole island up (tabs.ts group drag) */
+}
+
+/* The folded handle shares its space with the selected tab. When expanded
+   there is room for a full pointer target around the same narrow bar. */
+.strip .group:not(.collapsed) .ball {
+  min-width: 24px;
+  justify-content: center;
 }
 
 .strip .ball .bar {

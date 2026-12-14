@@ -32,10 +32,12 @@
   display: flex;
   flex-direction: column;
   width: 560px;
+  max-height: 100vh;
 }
 
 .bw-palette-search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--bw-space-3);
   height: 44px;
@@ -104,6 +106,7 @@
 }
 
 .bw-palette-list {
+  min-height: 0;
   max-height: 392px;
   overflow-y: auto;
   padding: var(--bw-space-1);

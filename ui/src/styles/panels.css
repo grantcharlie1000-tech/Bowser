@@ -184,7 +184,7 @@
   height: 16px;
   border-radius: var(--bw-r-control);
   background: var(--bw-glyph-fill);
-  color: var(--bw-on-glyph);
+  color: var(--bw-text);
   font-size: 10px;
   line-height: 1;
   font-weight: var(--bw-weight-strong);

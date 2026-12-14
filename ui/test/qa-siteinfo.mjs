@@ -45,3 +45,28 @@ test('site information scrolls inside a short work area: rows never overlap and 
     await o.context.close();
   }
 });
+
+test('the command palette scrolls in a short window and can grow after a search', { skip }, async () => {
+  const scenario = scenarios().find((s) => s.name === 'palette-populated');
+  const { page, context, sent } = await openScenario(browser, server.origin, scenario, { size: [560, 240] });
+  try {
+    const height = async () => (await sent()).filter((m) => m.t === 'size').at(-1).h;
+    const full = await height();
+    assert.ok(full > 240, 'the host receives the natural height even in a short window');
+    const list = page.locator('.bw-palette-list');
+    assert.ok(await list.evaluate((el) => el.scrollHeight > el.clientHeight));
+    const input = page.getByRole('combobox', { name: 'Command palette' });
+    await input.fill('no command with this name');
+    await page.waitForFunction(() => window.__qaSent.filter((m) => m.t === 'size').at(-1).h < 240);
+    await page.setViewportSize({ width: 560, height: await height() });
+    await input.fill('');
+    await page.waitForFunction((h) => window.__qaSent.filter((m) => m.t === 'size').at(-1).h === h, full, { timeout: 4000 });
+    await page.setViewportSize({ width: 560, height: 240 });
+    const count = await page.getByRole('option').count();
+    for (let n = 1; n < count; n++) await input.press('ArrowDown');
+    const selected = await page.locator('.bw-palette-row[aria-selected="true"]').boundingBox();
+    assert.ok(selected.y >= 44 && selected.y + selected.height <= 240, 'last command is visible');
+  } finally {
+    await context.close();
+  }
+});

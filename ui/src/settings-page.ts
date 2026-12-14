@@ -1760,6 +1760,7 @@ export function startSettingsPage(root: HTMLElement): void {
     const settle = pending === 0;
     if (settle || !draft) draft = draftOf(s);
     const d = draft;
+    if (LINUX && d.layout.saved === '') rememberOwnLayout(d);
     presets.set(selectedTile(d));
     paintSavedTile(d.layout.saved, s.readable);
     layout.set((TOP_TAB_STYLES as readonly string[]).includes(d.tabLayout) ? d.tabLayout : null);

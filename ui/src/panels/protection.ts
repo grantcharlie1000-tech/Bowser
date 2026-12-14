@@ -75,16 +75,15 @@ function segmentedControl<T extends string>(label: string, values: readonly T[],
   let current: T | null = null;
   let off = false;
   const choose = (value: T): void => { current = value; onSelect(value); };
-  const build = (): HTMLElement => {
+  const holder = el('div', 'pg-seg-host');
+  holder.textContent = 'Loading…';
+  const paint = (): void => {
+    if (current === null) return;
     const group = segmented(options, current, choose, label);
     group.classList.add('sp-seg');
     group.querySelectorAll('button').forEach((button) => { button.disabled = off; });
-    return group;
+    holder.replaceChildren(group);
   };
-  let group = build();
-  const holder = el('div', 'pg-seg-host');
-  holder.append(group);
-  const paint = (): void => { const next = build(); group.replaceWith(next); group = next; };
   return {
     root: holder,
     set: (value) => { if (value !== current) { current = value; paint(); } },

@@ -370,7 +370,7 @@ def key(*keys):
     xdo("key", "--delay", "70", *keys)
 
 
-def accessible(name, role=None, visible=True):
+def accessible(name, role=None, visible=True, focused=False):
     # Query WebKitGTK's actual accessibility tree. The same check covers the actions'
     # accessible names, the HTML handoff and a variety of system fonts and themes.
     import gi
@@ -390,6 +390,8 @@ def accessible(name, role=None, visible=True):
             label = node.get_name() or ""
             matches = name.fullmatch(label) if isinstance(name, re.Pattern) else label == name
             if matches and (role_id is None or node.get_role() == role_id):
+                if focused and not node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                    return
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
                     return rect.x + rect.width // 2, rect.y + rect.height // 2
@@ -418,6 +420,27 @@ def press_control(name, role=None):
     xdo("mousemove", str(x), str(y), "click", "1")
     # Let WebKit commit keyboard focus after the pointer release.
     time.sleep(0.3)
+
+
+def settings_ready():
+    # WebKit can expose the field to AT-SPI before it paints the first frame.
+    # Check for the search icon and placeholder in the actual window.
+    x, y = accessible("Search settings", "entry")
+
+    def painted():
+        pixels = subprocess.check_output([
+            "import", "-window", "root", "-crop", f"180x14+{x - 90}+{y - 7}", "-depth", "8", "gray:-",
+        ], timeout=5)
+        return max(pixels) - min(pixels) > 20
+
+    until(painted, "Settings search field")
+
+
+def search_settings(text):
+    settings_ready()
+    press_control("Search settings", "entry")
+    accessible("Search settings", "entry", focused=True)
+    xdo("type", "--delay", "70", text)
 
 
 def visit(url):
@@ -1044,6 +1067,14 @@ def vault_test(root, base):
             assert b"BowserTest" not in cipher and b"SyntheticSecretForFixture" not in cipher
             assert cipher.startswith(b"BWSRLNX1")
             key("ctrl+shift+w")
+        with start("--data-dir", data, base + "/page.html", env=env) as proc:
+            window(proc, "Agent fixture")
+            visit("bowser://settings/appearance")
+            window(proc, "Settings")
+            search_settings("autofill")
+            press_control("Open passwords and autofill", "button")
+            accessible("Copy username", "button")
+            key("ctrl+shift+w")
         with start("--data-dir", data, origin + "/login", env=env) as proc:
             window(proc, "Login fixture")
             time.sleep(1.5)
@@ -1350,8 +1381,7 @@ def language_test(root, base):
             window(proc, "Agent fixture")
             visit("bowser://settings/pagetools")
             window(proc, "Settings")
-            press_control("Search settings")
-            xdo("type", "--delay", "70", "ocr")
+            search_settings("ocr")
             press_control("Text recognition language", "combo box")
             key(first, second, "Return")
             until(lambda: selected.is_file() and selected.read_text() == code, "saved OCR language")
@@ -1517,8 +1547,7 @@ def settings_test(root, base):
             key("ctrl+a", "0", "Return")
             assert "default_zoom=0" not in settings.read_text()
         else:
-            press_control("Search settings")
-            xdo("type", "--delay", "90", "zoom")
+            search_settings("zoom")
             press_control("Default zoom")
         key("ctrl+a", "1", "5", "0", "Return", "Tab")
         until(lambda: "default_zoom=150" in settings.read_text(), "saved default zoom")
@@ -1669,6 +1698,29 @@ def autohide_test(root, base):
         until(lambda: size() == (w, h) and "frameless=false" in prefs.read_text(), "pin chrome")
         key("ctrl+shift+w")
     print("Toolbar auto-hide, edge reveal, keyboard focus and stable document size passed")
+
+
+def presets_test(root, base):
+    data = root / "Layout presets"
+    prefs = data / "settings.txt"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        visit("bowser://settings/appearance")
+        window(proc, "Settings")
+        settings_ready()
+        press_control("Classic", "radio button")
+        until(lambda: prefs.exists() and "tab_layout=tabs-top" in prefs.read_text(), "Classic layout")
+        assert "layout_saved=tabs=horizontal," in prefs.read_text()
+        key("ctrl+shift+w")
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        visit("bowser://settings/appearance")
+        window(proc, "Settings")
+        settings_ready()
+        press_control("Saved", "radio button")
+        until(lambda: "tab_layout=horizontal" in prefs.read_text(), "restored toolbar above tabs")
+        key("ctrl+shift+w")
+    print("Layout presets preserve the starting layout across restarts", flush=True)
 
 
 def layout_test(root, base):
@@ -1985,6 +2037,7 @@ if __name__ == "__main__":
             shield_test(Path(temp), url)
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)
+            presets_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
             transfer_test(Path(temp), url)

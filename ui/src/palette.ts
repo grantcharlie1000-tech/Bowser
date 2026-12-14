@@ -140,8 +140,10 @@ export function createPaletteView(root: HTMLElement): PageView {
     const tok = message.tok;
     requestAnimationFrame(() => {
       if (!message || message.tok !== tok || closed) return;
-      // Layout height: the entrance transform must not shrink the measurement.
+      // Measure without the current popup's cap so clearing a search can grow it again.
+      page.style.maxHeight = 'none';
       const height = Math.max(1, page.offsetHeight);
+      page.style.maxHeight = '';
       const key = `${tok}:${height}`;
       if (key === lastSize) return;
       lastSize = key;
