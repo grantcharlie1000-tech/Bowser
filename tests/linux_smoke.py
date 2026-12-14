@@ -1227,6 +1227,64 @@ def language_test(root, base):
     print("Installed OCR language selection passed", flush=True)
 
 
+def compositor_test(root, base):
+    # Run only on a dedicated Xvfb display. The test owns its compositor.
+    if os.environ.get("BOWSER_TEST_COMPOSITOR") != "1":
+        return
+
+    def pixel(x, y):
+        return subprocess.check_output([
+            "import", "-window", "root", "-crop", f"1x1+{x}+{y}", "-depth", "8", "rgb:-",
+        ])
+
+    def translucent():
+        r, g, b = pixel(1031, 18)
+        return r > 225 and 170 < g < 215 and 170 < b < 215
+
+    def solid():
+        return min(pixel(1031, 18)) > 230
+
+    def compositor():
+        return subprocess.Popen(["xcompmgr", "-n"])
+
+    def terminate(proc):
+        proc.terminate()
+        proc.wait(timeout=5)
+
+    data = root / "Compositor"
+    data.mkdir()
+    (data / "settings.txt").write_text("theme_schedule=none\ntheme_look=light\n")
+    env = dict(os.environ, BOWSER_FORCE_SOLID="0")
+    behind = subprocess.Popen(["xmessage", "-geometry", "1240x840+0+0",
+                               "-xrm", "*background:#ef0000", "Background"])
+    manager = None
+    try:
+        until(lambda: pixel(1224, 50) == bytes((239, 0, 0)), "test background")
+        with start("--data-dir", data, base + "/page.html", env=env) as proc:
+            window(proc, "Agent fixture")
+            accessible("Address and search bar")
+            until(solid, "solid toolbar without a compositor")
+            manager = compositor()
+            until(translucent, "translucent toolbar")
+            assert min(pixel(1012, 551)) > 250, "Websites must stay opaque"
+            terminate(manager)
+            until(solid, "solid fallback after losing the compositor")
+            manager = compositor()
+            until(translucent, "translucent toolbar after compositor restart")
+            key("ctrl+shift+w")
+        env["BOWSER_FORCE_SOLID"] = "1"
+        with start("--data-dir", data, base + "/page.html", env=env) as proc:
+            window(proc, "Agent fixture")
+            accessible("Address and search bar")
+            until(solid, "forced solid toolbar")
+            key("ctrl+shift+w")
+    finally:
+        if manager:
+            terminate(manager)
+        terminate(behind)
+    print("Desktop transparency, compositor restart, opaque websites and solid fallback passed", flush=True)
+
+
 def appearance_test(root, base):
     def toolbar():
         return subprocess.check_output([
@@ -1736,6 +1794,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            compositor_test(Path(temp), url)
             appearance_test(Path(temp), url)
             privacy_test(Path(temp), url)
             vault_test(Path(temp), url)

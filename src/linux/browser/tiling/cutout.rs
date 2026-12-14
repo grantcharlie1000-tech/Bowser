@@ -12,7 +12,7 @@ impl Browser {
             return;
         };
         let display = gtk::prelude::WidgetExt::display(&self.window);
-        if !(display.is_composited() && display.is_rgba()) {
+        if !self.shared.composited(&display) {
             self.message("Cutting out a pane needs a desktop compositor with transparency.");
             return;
         }
@@ -92,6 +92,15 @@ impl Browser {
             view.set_visible(true);
         }
         self.select(id);
+    }
+
+    pub(in crate::linux::browser) fn restore_opaque_panes(&self) {
+        if !self.tiles.cutouts.borrow().is_empty() {
+            self.clear_cutouts();
+            for view in self.tiles.pickers.borrow().values() {
+                view.set_visible(true);
+            }
+        }
     }
 
     pub(super) fn clear_cutouts(&self) {

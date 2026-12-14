@@ -22,8 +22,11 @@ jobs:
       - name: Install GTK, WebKitGTK and desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool imagemagick desktop-file-utils curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu python3-gi gir1.2-atspi-2.0 at-spi2-core libsecret-tools gnome-keyring
+          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool xcompmgr x11-utils imagemagick desktop-file-utils curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu python3-gi gir1.2-atspi-2.0 at-spi2-core libsecret-tools gnome-keyring
           rustup default stable
+          rustup component add clippy
+      - name: Check the Linux library
+        run: cargo clippy --locked --all-features --lib -- -D warnings
       - name: Run Rust tests
         run: cargo test --locked --all-features
       - name: Build and stage the release
@@ -35,4 +38,10 @@ jobs:
           cmp target/release/bowser "$RUNNER_TEMP/stage/usr/bin/bowser"
           desktop-file-validate "$RUNNER_TEMP/stage/usr/share/applications/bowser.desktop"
       - name: Test the browser and agent with local pages
+        env:
+          BOWSER_TEST_COMPOSITOR: "1"
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"
+      - name: Test the native GTK fallback
+        env:
+          BOWSER_UI: native
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"

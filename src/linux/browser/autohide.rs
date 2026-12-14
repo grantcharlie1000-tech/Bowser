@@ -186,6 +186,21 @@ impl Browser {
         let header =
             c.allow && c.address && (!c.hide_header || if c.zen { side_shown } else { top_shown });
         let hidden_tabs = c.plan.top || c.plan.sidebar;
+        for (bar, overlay) in [
+            (&bars.header, c.hide_header),
+            (&bars.tabs, hidden_tabs),
+            (
+                &bars.caption,
+                if c.zen { c.plan.sidebar } else { c.plan.top },
+            ),
+            (&bars.bookmarks, c.plan.bookmarks),
+        ] {
+            if overlay {
+                bar.add_css_class("bowser-raised");
+            } else {
+                bar.remove_css_class("bowser-raised");
+            }
+        }
         let tabs = c.allow
             && c.show_tabs
             && (!hidden_tabs || if c.vertical { side_shown } else { top_shown });

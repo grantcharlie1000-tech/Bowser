@@ -34,6 +34,7 @@ mod autohide;
 mod bookmark_bar;
 mod capture;
 mod commands;
+mod compositor;
 mod context;
 mod controls;
 mod dialogs;
@@ -798,9 +799,14 @@ impl Browser {
             move |_, key, _, state| w.key(key, state)
         ));
         self.window.add_controller(keys);
-        let extensions = self.shared.extensions.clone();
-        self.window
-            .connect_is_active_notify(move |window| extensions.focus(window));
+        self.window.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |window| {
+                w.shared.extensions.focus(window);
+                w.refresh_controls();
+            }
+        ));
         self.window.connect_close_request(glib::clone!(
             #[weak(rename_to=w)]
             self,

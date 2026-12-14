@@ -8,9 +8,19 @@ use crate::{
 impl Browser {
     pub(in crate::linux::browser) fn browser_palette(&self) -> (theme::Palette, theme::Appearance) {
         let settings = self.shared.settings.borrow();
+        let display = gtk::prelude::WidgetExt::display(&self.window);
+        let solid = !self.shared.composited(&display)
+            || settings.themes.contrast == crate::theme_custom::Contrast::High
+            || self.shared.appearance.force_solid
+            || gtk::Settings::default()
+                .and_then(|s| s.gtk_theme_name())
+                .is_some_and(|n| {
+                    let name = n.to_ascii_lowercase();
+                    name.contains("highcontrast") || name.contains("high-contrast")
+                });
         let (palette, appearance) = theme::themed(
             self.shared.appearance.chrome.get(),
-            true,
+            solid,
             &crate::theme_custom::user_theme(
                 &settings,
                 self.desktop_accent(),
@@ -23,7 +33,7 @@ impl Browser {
         if look == appearance {
             (palette, appearance)
         } else {
-            (theme::palette(look, true).clone(), look)
+            (theme::palette(look, solid).clone(), look)
         }
     }
 
@@ -67,7 +77,7 @@ impl Browser {
             pillx: 0,
             pillw: 0,
             menux: 0,
-            solid: true,
+            solid: palette.window.a == 255,
             dark,
             back: view.as_ref().is_some_and(|v| v.can_go_back()),
             forward: view.as_ref().is_some_and(|v| v.can_go_forward()),

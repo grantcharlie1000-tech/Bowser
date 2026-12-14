@@ -59,10 +59,14 @@ impl Caption {
         let scope = &self.scope;
         let bg = host::css_colour(pair.0);
         let fg = host::css_colour(pair.1);
+        // Tint the window once. A bar that floats over a website needs
+        // its own opaque background so page text cannot show through.
+        let opaque = host::css_colour(theme::Rgba { a: 255, ..pair.0 });
         self.provider.load_from_data(&format!(
-            "window.{scope}:not(.bowser-cutouts), .{scope} .bowser-header, .{scope} .bowser-floating {{
-                background-color: {bg}; color: {fg};
-            }}
+            "window.{scope}:not(.bowser-cutouts) {{ background: {bg}; color: {fg}; }}
+            .{scope} .bowser-header, .{scope} .bowser-floating {{ background: transparent; color: {fg}; }}
+            .{scope}.bowser-cutouts .bowser-floating, .{scope}.bowser-cutouts .bowser-header,
+            .{scope} .bowser-raised {{ background: {opaque}; }}
             .{scope} .bowser-header button, .{scope} .bowser-floating button {{ color: {fg}; }}
             .{scope} .bowser-header button:hover, .{scope} .bowser-floating button:hover {{ background: alpha({fg}, .1); }}
             .{scope} .bowser-header button.close:hover {{ background: #cf3341; color: white; }}"

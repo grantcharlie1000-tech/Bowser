@@ -57,6 +57,8 @@ fn hours(text: &str) -> Result<(u16, u16), String> {
 
 pub(super) struct Desktop {
     pub(super) chrome: Cell<Appearance>,
+    pub(super) force_solid: bool,
+    pub(super) compositor: compositor::Compositor,
     system: Option<gio::Settings>,
     prefer_dark: bool,
 }
@@ -70,6 +72,8 @@ impl Desktop {
         Self {
             system,
             chrome: Cell::new(Appearance::Light),
+            compositor: compositor::Compositor::default(),
+            force_solid: std::env::var_os("BOWSER_FORCE_SOLID").is_some_and(|v| v == "1"),
             prefer_dark: gtk::Settings::default()
                 .is_some_and(|s| s.is_gtk_application_prefer_dark_theme()),
         }
@@ -125,6 +129,9 @@ impl Shared {
 
     pub(super) fn watch_theme(self: &Rc<Self>) {
         self.apply_theme();
+        if let Some(display) = gdk::Display::default() {
+            self.watch_compositor(display);
+        }
         if let Some(system) = &self.appearance.system {
             system.connect_changed(
                 Some("color-scheme"),
@@ -167,7 +174,7 @@ impl Shared {
 }
 
 impl Browser {
-    fn refresh_page_theme(&self) {
+    pub(super) fn refresh_page_theme(&self) {
         if let Some(view) = self.stack.visible_child().and_downcast::<WebView>()
             && view
                 .uri()
