@@ -184,7 +184,7 @@ export const COMMAND_ICONS: Readonly<Record<string, string>> = {
   'capture-visible': 'capture', 'capture-full': 'capture-full', 'capture-selection': 'capture-selection',
   'capture-visible-copy': 'capture', 'capture-full-copy': 'capture-full', 'capture-selection-copy': 'capture-selection',
   'capture-visible-note': 'capture', 'capture-full-note': 'capture-full', 'capture-selection-note': 'capture-selection',
-  'note-from-selection': 'note-add', 'note-append-selection': 'edit',
+  'note-from-selection': 'note-add', 'note-append-selection': 'edit', ocr: 'file-text',
   'stack-site-tabs': 'tab-group', 'stack-tabs-by-site': 'workspace', unstack: 'unstack',
   'next-workspace': 'chevron-right', 'previous-workspace': 'chevron-left',
   feeds: 'feed', 'subscribe-feed': 'bell',

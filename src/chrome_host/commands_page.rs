@@ -519,7 +519,8 @@ mod tests {
     #[test]
     fn the_snapshot_fixture_matches_the_page_contract_file() {
         let fixture = format!("{}\n", fixture_json());
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures/commands-snapshot.json");
+        let name = if cfg!(target_os = "linux") { "commands-linux.json" } else { "commands-snapshot.json" };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/test/fixtures").join(name);
         if std::env::var_os("BOWSER_WRITE_FIXTURES").is_some() {
             std::fs::write(&path, &fixture).expect("write commands fixture");
         }

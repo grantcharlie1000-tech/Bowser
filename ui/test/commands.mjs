@@ -48,6 +48,16 @@ test('the snapshot Rust writes passes the strict contract and keeps what it says
   assert.ok(snap.commands.some((c) => c.id === 'copy-link' && c.chords.join() === 'Ctrl+Shift+C'), 'Ctrl+Shift+C is a registry binding, so T7 can move it');
 });
 
+test('Linux keeps the shared shortcuts and adds a rebindable OCR command', () => {
+  const linux = JSON.parse(readFileSync(join(here, 'fixtures', 'commands-linux.json'), 'utf8'));
+  const snap = logic.parseCommandsSnapshot(protocol.parseInbound(JSON.stringify(linux)).d);
+  const ocr = snap.commands.find((c) => c.id === 'ocr');
+  assert.equal(ocr.label, 'Extract visible text (OCR)');
+  assert.deepEqual(ocr.defaults, []);
+  assert.deepEqual(ocr.chords, []);
+  assert.deepEqual(linux.d.commands.filter((c) => c.id !== 'ocr'), fixture.d.commands);
+});
+
 test('anything else is refused: extra or missing keys, bad ids, padded lists, contradictions', () => {
   const d = fixture.d;
   const refuse = (patch, why) => assert.equal(logic.parseCommandsSnapshot({ ...d, ...patch }), null, why);
