@@ -37,6 +37,12 @@ pub(super) struct Pages {
 
 impl Browser {
     pub(super) fn internal_page(self: &Rc<Self>, page: Option<InternalPage>) -> gtk::Widget {
+        if page.is_none()
+            && !self.private(self.active())
+            && !crate::tab_options::start_page_shown(&self.shared.settings.borrow().tabs)
+        {
+            return gtk::Box::new(Vertical, 0).upcast();
+        }
         let Some(ui) = &self.shared.ui else {
             return self.panel(page).upcast();
         };

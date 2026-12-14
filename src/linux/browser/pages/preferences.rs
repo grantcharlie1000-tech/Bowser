@@ -409,12 +409,16 @@ impl Browser {
             Action::WorkspaceRuleAdd { site, workspace } => {
                 let mut rules = workspace_rules::load(p.root());
                 workspace_rules::add(&mut rules, &site, &workspace).map_err(|e| e.message())?;
-                workspace_rules::save(p.root(), &rules).map_err(|e| e.to_string())
+                workspace_rules::save(p.root(), &rules).map_err(|e| e.to_string())?;
+                self.shared.rules.replace(rules);
+                Ok(())
             }
             Action::WorkspaceRuleRemove(site) => {
                 let mut rules = workspace_rules::load(p.root());
                 workspace_rules::remove(&mut rules, &site);
-                workspace_rules::save(p.root(), &rules).map_err(|e| e.to_string())
+                workspace_rules::save(p.root(), &rules).map_err(|e| e.to_string())?;
+                self.shared.rules.replace(rules);
+                Ok(())
             }
             Action::WelcomeDone
                 if internal_page::parse_input(&self.url())

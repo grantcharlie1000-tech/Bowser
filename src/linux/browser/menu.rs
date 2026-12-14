@@ -377,6 +377,20 @@ impl Browser {
                     self.message("Could not open a guest window.")
                 }
             }
+            _ if id.starts_with("move-space-") => {
+                if let Ok(n) = id[11..].parse() {
+                    self.move_to_space(self.active(), crate::workspaces::WorkspaceId(n), false);
+                }
+            }
+            "rename-tab" => self.title_prompt(self.active()),
+            "hibernate" => self.hibernate(self.active()),
+            "keep-awake" => self.keep_awake(self.active()),
+            "interval-custom" => self.interval_prompt(self.active()),
+            _ if id.starts_with("interval-") => {
+                if let Ok(seconds) = id[9..].parse() {
+                    self.set_interval(self.active(), seconds)
+                }
+            }
             "toolbar" => self.dock_panel("toolbar"),
             "exit" => self.window.close(),
             "about" => self.open_settings(Section::About),
@@ -449,7 +463,21 @@ impl Browser {
                 if muted { "Unmute tab" } else { "Mute tab" },
                 "mute",
             ),
+            submenu("Reload every", "timer", self.reload_rows(id))
+                .enabled(tab.url.as_deref().and_then(engine::web_url).is_some()),
+            item("rename-tab", "Rename tab…", "pencil"),
             item("duplicate", "Duplicate tab", "copy"),
+            item("hibernate", "Hibernate tab", "pause")
+                .enabled(!self.private(id) && self.view().is_some()),
+            item("keep-awake", "Never hibernate", "")
+                .enabled(!self.private(id))
+                .checked(
+                    self.model
+                        .borrow()
+                        .extra
+                        .get(&id)
+                        .is_some_and(|e| e.keep_awake),
+                ),
             item("toggle-split", "Split view", "split-view"),
             submenu("Tab groups", "tab-group", self.group_options()),
             item("add-bookmark", "Bookmark this page", "star")
@@ -458,6 +486,22 @@ impl Browser {
             item("reopen-tab", "Reopen closed tab", "tab-restore"),
             item("close-tab", "Close tab", "tab-close"),
         ];
+        if self.shared.settings.borrow().tabs.workspaces && !tab.pinned {
+            let m = self.model.borrow();
+            let targets = m
+                .spaces
+                .all()
+                .iter()
+                .filter(|ws| ws.id() != m.spaces.active_id())
+                .map(|ws| item(format!("move-space-{}", ws.id().0), ws.name(), "workspace"))
+                .collect::<Vec<_>>();
+            if !targets.is_empty() {
+                rows.insert(
+                    rows.len() - 3,
+                    submenu("Move to workspace", "workspace", targets),
+                );
+            }
+        }
         if crate::page_tools::pip_menu_entry(
             playing,
             self.shared.settings.borrow().page_tools.pip_menu,
@@ -470,10 +514,10 @@ impl Browser {
             }
             w.select(id);
             if action == "duplicate" {
-                let url = Url::parse(&w.url()).ok();
-                w.new_tab(w.private(id));
-                if let Some(url) = url {
-                    w.navigate(url)
+                if let Ok(url) = Url::parse(&w.url()) {
+                    w.follow(id, url, false, true)
+                } else {
+                    w.new_tab(w.private(id))
                 }
             } else {
                 w.menu_action(action)

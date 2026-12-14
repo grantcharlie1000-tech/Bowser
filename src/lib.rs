@@ -34,7 +34,6 @@ pub mod default_browser;
 #[cfg(windows)]
 pub mod download_shell;
 pub mod downloads;
-#[cfg(windows)]
 pub mod efficiency;
 #[cfg(windows)]
 pub mod engine;

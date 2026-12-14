@@ -243,3 +243,50 @@ impl Browser {
         ));
     }
 }
+
+impl Browser {
+    pub(super) fn prompt_text(
+        self: &Rc<Self>,
+        label: &str,
+        initial: &str,
+        limit: i32,
+        save: impl Fn(&Rc<Self>, &str) + 'static,
+    ) {
+        let dialog = gtk::MessageDialog::builder()
+            .transient_for(&self.window)
+            .destroy_with_parent(true)
+            .modal(true)
+            .text(label)
+            .build();
+        let entry = gtk::Entry::builder()
+            .text(initial)
+            .max_length(limit)
+            .width_chars(32)
+            .activates_default(true)
+            .build();
+        entry.update_property(&[gtk::accessible::Property::Label(label)]);
+        dialog
+            .message_area()
+            .downcast::<gtk::Box>()
+            .unwrap()
+            .append(&entry);
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Save", gtk::ResponseType::Accept);
+        dialog.set_default_response(gtk::ResponseType::Accept);
+        dialog.connect_response(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            #[strong]
+            entry,
+            move |d, response| {
+                d.close();
+                if response == gtk::ResponseType::Accept {
+                    save(&w, entry.text().trim())
+                }
+            }
+        ));
+        dialog.present();
+        entry.grab_focus();
+        entry.select_region(0, -1);
+    }
+}

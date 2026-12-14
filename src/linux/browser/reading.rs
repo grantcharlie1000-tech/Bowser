@@ -12,12 +12,14 @@ pub(super) fn inject(content: &webkit6::UserContentManager, spatial: bool) {
     // A named world created just for evaluate_javascript may be released
     // between calls. Keep the script world (and its document expandos) alive
     // for collect/apply/restore and for entering/leaving Reader.
+    let mut script = String::from(
+        "addEventListener('input',e=>{if(e.isTrusted) window[Symbol.for('bowser.edited')]=true;},true);\n",
+    );
+    if spatial {
+        script.push_str(crate::page_tools::SPATIAL_SCRIPT);
+    }
     content.add_script(&webkit6::UserScript::for_world(
-        if spatial {
-            crate::page_tools::SPATIAL_SCRIPT
-        } else {
-            "void document;"
-        },
+        &script,
         webkit6::UserContentInjectedFrames::TopFrame,
         webkit6::UserScriptInjectionTime::Start,
         WORLD,

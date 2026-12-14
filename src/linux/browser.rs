@@ -38,6 +38,8 @@ mod dialogs;
 mod dock;
 mod downloads;
 mod feeds;
+mod lifecycle;
+mod links;
 mod menu;
 mod ocr;
 mod organizers;
@@ -55,6 +57,7 @@ struct Shared {
     ui: Option<super::ui::Context>,
     engines: RefCell<crate::search_engines::EngineStore>,
     bookmarks: RefCell<crate::bookmarks::BookmarkStore>,
+    rules: RefCell<Vec<crate::workspace_rules::Rule>>,
     groups: RefCell<crate::tab_groups::GroupPreferences>,
     profile: Profile,
     settings: RefCell<Settings>,
@@ -259,6 +262,7 @@ impl Shared {
             bookmarks: RefCell::new(
                 crate::bookmarks::BookmarkStore::load(profile.root()).unwrap_or_default(),
             ),
+            rules: RefCell::new(crate::workspace_rules::load(profile.root())),
             groups: RefCell::new(crate::tab_groups::GroupPreferences::load(
                 &profile.tab_groups_file(),
             )),
@@ -346,6 +350,7 @@ impl Shared {
         self.windows.borrow_mut().push(browser.clone());
         browser.sync();
         browser.window.present();
+        browser.monitor_tabs(safe);
         if !urls.is_empty() {
             browser.launch(urls)
         } else if safe {
@@ -375,6 +380,7 @@ impl Shared {
 }
 
 struct Browser {
+    lifecycle: lifecycle::Lifecycle,
     player: RefCell<Option<video::Player>>,
     controls: OnceCell<controls::Controls>,
     overlay: gtk::Overlay,
@@ -414,6 +420,7 @@ struct Browser {
     writer: RefCell<Option<SessionWriter>>,
     primary: Cell<bool>,
     dirty: Cell<bool>,
+    close_approved: Cell<bool>,
     prompt_open: Cell<bool>,
     selected: RefCell<Vec<TabId>>,
     pending_post: RefCell<Option<String>>,
@@ -508,6 +515,7 @@ impl Browser {
         let this = Rc::new(Self {
             shared,
             window,
+            lifecycle: lifecycle::Lifecycle::default(),
             player: RefCell::default(),
             controls: OnceCell::new(),
             overlay,
@@ -545,6 +553,7 @@ impl Browser {
             writer: RefCell::new(writer),
             primary: Cell::new(primary),
             dirty: Cell::new(false),
+            close_approved: Cell::default(),
             prompt_open: Cell::default(),
             selected: RefCell::default(),
             pending_post: RefCell::default(),
@@ -648,6 +657,21 @@ impl Browser {
             #[upgrade_or]
             Propagation::Proceed,
             move |_| {
+                let count = w.model.borrow().tabs.len();
+                let threshold = w.shared.settings.borrow().tabs.confirm_close.0;
+                if !w.close_approved.replace(false)
+                    && crate::tab_options::should_confirm_close(count, threshold)
+                {
+                    w.confirm(
+                        &crate::tab_options::confirm_close_text(count),
+                        "Close tabs",
+                        |w| {
+                            w.close_approved.set(true);
+                            w.window.close();
+                        },
+                    );
+                    return Propagation::Stop;
+                }
                 w.shared
                     .windows
                     .borrow_mut()
@@ -841,9 +865,12 @@ impl Browser {
     }
 
     fn new_tab(self: &Rc<Self>, private: bool) {
+        let placement = self.placement();
+        let opener = self.active();
+        let same = self.private(opener) == private;
         self.model
             .borrow_mut()
-            .add(private, self.shared.settings.borrow().new_tab_beside_active);
+            .add_placed(private, placement, same.then_some(opener));
         self.switch();
     }
 
@@ -853,10 +880,35 @@ impl Browser {
     }
 
     fn close(self: &Rc<Self>, id: TabId) {
+        use crate::tab_options::{self as opts, CloseKind};
+        let (kind, next) = {
+            let options = &self.shared.settings.borrow().tabs;
+            let m = self.model.borrow();
+            let Some(t) = m.tabs.get(id) else {
+                return;
+            };
+            let next = if m.tabs.active() == id {
+                opts::close_target(options, &m.visible(), id, t.opener, &m.recent)
+            } else {
+                None
+            };
+            (opts::close_kind(options, t.pinned, m.tabs.len()), next)
+        };
+        match kind {
+            CloseKind::CloseWindow => return self.window.close(),
+            CloseKind::Keep => {
+                return self.message("Pinned tabs stay open. Unpin the tab to close it.");
+            }
+            CloseKind::Minimise => return self.hibernate(id),
+            CloseKind::Close => {}
+        }
         self.unsplit();
         self.remove_view(id);
         self.tab_zoom.borrow_mut().remove(&id);
         self.model.borrow_mut().close(id);
+        if let Some(next) = next {
+            self.model.borrow_mut().select(next);
+        }
         self.switch();
     }
 
@@ -957,6 +1009,10 @@ impl Browser {
         } else {
             "New tab"
         };
+        let title = model
+            .extra
+            .get(&id)
+            .map_or(title, |e| e.display_title(title));
         let prefix = if model.private.contains(&id) {
             "Private · "
         } else if tab.pinned {
@@ -1029,6 +1085,10 @@ impl Browser {
             self.new_tab(false)
         }
         let id = self.active();
+        if self.pending_post.borrow().is_none() && self.leaves_pin(id, &url) {
+            self.follow(id, url, false, false);
+            return;
+        }
         self.model.borrow_mut().tabs.set_url(id, Some(url.as_str()));
         if internal_page::is_internal(&url) {
             self.remove_view(id);
@@ -1052,6 +1112,7 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        self.lifecycle.forget(id);
         if self.popout_for(id) {
             self.stop_video();
         }
@@ -1124,6 +1185,7 @@ impl Browser {
                 }
             }
         }
+        self.audio_policy();
         self.update(id, true);
     }
 
@@ -1206,6 +1268,7 @@ impl Browser {
                 w.refresh_controls();
             }
         ));
+        self.link_policy(id, &view);
         engine::restrict(
             &view,
             url.starts_with("file:").then(|| url.clone()),
@@ -1214,8 +1277,8 @@ impl Browser {
                     if !gesture && !w.popup_allowed(id, v) {
                         return;
                     }
-                    w.new_tab(private);
-                    w.navigate(url)
+                    let background = w.shared.settings.borrow().tabs.link_background;
+                    w.follow(id, url, background, false);
                 }
             },
         );
@@ -1243,8 +1306,17 @@ impl Browser {
                     if let Some(uri) = view.uri() {
                         if event == LoadEvent::Committed {
                             w.apply_zoom(id, view);
+                            w.apply_workspace_rule(id, &uri);
                         }
                         if event == LoadEvent::Finished && !failed.get() {
+                            if !w.in_sight(id) {
+                                w.model
+                                    .borrow_mut()
+                                    .extra
+                                    .entry(id)
+                                    .or_default()
+                                    .loaded_in_background();
+                            }
                             w.feed_probe(id, view);
                             w.reader_action(id, reader::Action::Probe);
                         }
@@ -1390,6 +1462,20 @@ impl Browser {
         ));
         self.views.borrow_mut().insert(id, view.clone());
         self.stack.add_child(&view);
+        view.connect_is_playing_audio_notify(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |_| w.audio_policy()
+        ));
+        self.model
+            .borrow_mut()
+            .extra
+            .entry(id)
+            .or_default()
+            .hibernated = false;
+        if self.lifecycle.wake(id, &view) {
+            return Some(view);
+        }
         if let Some(form) = self.pending_post.take() {
             view.load_html(&form, None)
         } else {
@@ -1409,7 +1495,14 @@ impl Browser {
             Some(&uri),
         );
         {
+            let background = !self.in_sight(id);
             let mut model = self.model.borrow_mut();
+            let notify = crate::tab_options::title_notification(&title).unwrap_or_default();
+            model
+                .extra
+                .entry(id)
+                .or_default()
+                .title_arrived(notify, background);
             model.tabs.set_url(id, Some(&uri));
             model.tabs.set_title(id, &title);
         }
@@ -1445,7 +1538,7 @@ impl Browser {
         let id = self.active();
         let view = self.view();
         match key {
-            "new" | "private" => self.new_tab(key == "private"),
+            "new" | "private" => self.opening_tab(key == "private"),
             "window" => {
                 if let Some(app) = self.window.application() {
                     if let Err(e) = self.shared.window(&app, vec![], None) {
@@ -1463,7 +1556,14 @@ impl Browser {
             }
             "pin" => {
                 let pinned = self.model.borrow().tabs.get(id).unwrap().pinned;
-                self.model.borrow_mut().tabs.set_pinned(id, !pinned);
+                let site =
+                    engine::web_url(&self.url()).and_then(|url| url.host_str().map(str::to_owned));
+                {
+                    let mut model = self.model.borrow_mut();
+                    model.tabs.set_pinned(id, !pinned);
+                    model.extra.entry(id).or_default().pinned_site =
+                        if pinned { None } else { site };
+                }
                 self.sync();
                 self.changed();
             }
@@ -1593,7 +1693,7 @@ impl Browser {
                             view.reload()
                         }
                         "refresh" => view.reload_bypass_cache(),
-                        "mute" => view.set_is_muted(!view.is_muted()),
+                        "mute" => self.toggle_mute(id),
                         "print" => {
                             webkit6::PrintOperation::new(&view).run_dialog(Some(&self.window));
                         }

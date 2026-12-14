@@ -118,27 +118,24 @@ impl Browser {
             Command::Tab { action, id } if kind == ChromeView::Tabs => {
                 let Some(id) = tab(id) else { return };
                 match action {
-                    TabAction::Select => self.select(id),
+                    TabAction::Select => self.tab_clicked(id),
                     TabAction::Close => self.close(id),
                     TabAction::Pin => {
                         self.select(id);
                         self.action("pin")
                     }
-                    TabAction::Mute => {
-                        if let Some(view) = self.ensure_view(id) {
-                            view.set_is_muted(!view.is_muted());
-                            self.refresh_controls()
-                        }
-                    }
+                    TabAction::Mute => self.toggle_mute(id),
                     TabAction::Menu => {
                         self.select(id);
                         self.tab_menu(id)
                     }
                     TabAction::DoubleClick => {
-                        if self.shared.settings.borrow().tabs.double_click
-                            == crate::tab_options::DoubleClick::Close
-                        {
-                            self.close(id)
+                        use crate::tab_options::DoubleClick;
+                        let action = self.shared.settings.borrow().tabs.double_click;
+                        match action {
+                            DoubleClick::Close => self.close(id),
+                            DoubleClick::Rename => self.title_prompt(id),
+                            DoubleClick::Ignore => {}
                         }
                     }
                 }

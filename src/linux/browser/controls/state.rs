@@ -224,12 +224,14 @@ impl Browser {
                         let t = m.tabs.get(id)?;
                         let v = views.get(&id);
                         let loading = v.is_some_and(|v| v.is_loading());
+                        let extra = m.extra.get(&id).cloned().unwrap_or_default();
+                        let title = extra.display_title(&t.title);
                         Some(host::TabRow {
                             id,
-                            title: if t.title.is_empty() {
+                            title: if title.is_empty() {
                                 t.url.clone().unwrap_or_else(|| "New tab".into())
                             } else {
-                                t.title.clone()
+                                title.to_owned()
                             },
                             pinned: t.pinned,
                             private: m.private.contains(&id),
@@ -244,9 +246,24 @@ impl Browser {
                                 progress: v
                                     .filter(|_| loading)
                                     .map(|v| (v.estimated_load_progress() * 100.) as u8),
-                                asleep: v.is_none()
+                                reload: extra
+                                    .reload
+                                    .map(|timer| timer.remaining_secs(std::time::Instant::now())),
+                                notify: if opts.title_notifications {
+                                    extra.notify
+                                } else {
+                                    0
+                                },
+                                idle: extra.last_used > 0
+                                    && crate::tab_options::is_inactive(
+                                        opts,
+                                        crate::tab_state::unix_now()
+                                            .saturating_sub(extra.last_used),
+                                    ),
+                                unread: opts.unread_indicator && extra.unread,
+                                asleep: opts.dim_hibernated
+                                    && v.is_none()
                                     && t.url.as_deref().and_then(engine::web_url).is_some(),
-                                ..Default::default()
                             },
                         })
                     })

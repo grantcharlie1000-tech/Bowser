@@ -1,9 +1,10 @@
 use crate::{
     session::{self, Session, SessionSplit},
-    tabs::{TabId, TabList},
+    tab_state::{self, TabExtra},
+    tabs::{Placement, TabId, TabList},
     workspaces::{WorkspaceId, WorkspaceSet},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use url::Url;
 
 pub struct Model {
@@ -12,6 +13,8 @@ pub struct Model {
     pub private: HashSet<TabId>,
     pub split: Option<(TabId, TabId)>,
     pub closed: Vec<String>,
+    pub extra: HashMap<TabId, TabExtra>,
+    pub recent: Vec<TabId>,
 }
 
 impl Model {
@@ -40,7 +43,29 @@ impl Model {
             (spaces.workspace_for(a) == spaces.workspace_for(b) && (active == a || active == b))
                 .then_some((a, b))
         });
+        let mut extra = ids
+            .iter()
+            .copied()
+            .zip(&saved.tabs)
+            .map(|(id, tab)| {
+                (
+                    id,
+                    TabExtra {
+                        last_used: tab.used,
+                        keep_awake: tab.awake,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let mut recent = ids.clone();
+        recent.retain(|&id| id != active);
+        recent.sort_by_key(|id| extra[id].last_used);
+        recent.push(active);
+        extra.entry(active).or_default().last_used = tab_state::unix_now();
         Self {
+            extra,
+            recent,
             tabs,
             spaces,
             private: HashSet::new(),
@@ -69,9 +94,9 @@ impl Model {
                 url,
                 title: tab.title.chars().take(session::MAX_TITLE_CHARS).collect(),
                 pinned: tab.pinned,
-                used: 0,
+                used: self.extra.get(&tab.id).map_or(0, |e| e.last_used),
                 group: None,
-                awake: false,
+                awake: self.extra.get(&tab.id).is_some_and(|e| e.keep_awake),
             });
             if ids.len() == session::MAX_TABS {
                 break;
@@ -100,6 +125,11 @@ impl Model {
         let _ = self.spaces.switch_to(space);
         let _ = self.spaces.select_tab(id);
         self.tabs.select(id);
+        self.recent.retain(|&old| old != id);
+        self.recent.push(id);
+        let e = self.extra.entry(id).or_default();
+        e.last_used = tab_state::unix_now();
+        e.seen();
         if self.split.is_some_and(|(a, b)| id != a && id != b) {
             self.split = None;
         }
@@ -120,7 +150,24 @@ impl Model {
     }
 
     pub fn add(&mut self, private: bool, adjacent: bool) -> TabId {
-        let id = self.tabs.add(adjacent);
+        self.add_placed(
+            private,
+            if adjacent {
+                Placement::AfterActive
+            } else {
+                Placement::Last
+            },
+            None,
+        )
+    }
+
+    pub fn add_placed(
+        &mut self,
+        private: bool,
+        placement: Placement,
+        opener: Option<TabId>,
+    ) -> TabId {
+        let id = self.tabs.add_placed(placement, opener);
         self.spaces.add_tab(id).expect("new id");
         if private {
             self.private.insert(id);
@@ -150,6 +197,8 @@ impl Model {
                 .copied()
         });
         self.tabs.close(id);
+        self.recent.retain(|&old| old != id);
+        self.extra.remove(&id);
         if self.spaces.remove_tab(id).is_err() {
             let replacement = if self.tabs.len() == 1 && self.spaces.workspace_count() == 1 {
                 self.tabs.active()
@@ -203,6 +252,30 @@ mod tests {
         m.close(b);
         assert!(m.reopen().is_none());
         assert_eq!(m.tabs.active(), a);
+    }
+
+    #[test]
+    fn keep_awake_but_not_reload_timers_and_edits_survive_restart() {
+        let mut m = Model::restore(&Session::empty(), None);
+        let first = m.tabs.active();
+        m.tabs.set_url(first, Some("https://browser.example/"));
+        let extra = m.extra.entry(first).or_default();
+        extra.keep_awake = true;
+        extra.reload = tab_state::PeriodicReload::new(5, std::time::Instant::now());
+        extra.custom_title = Some("Temporary title".into());
+        let second = m.add(false, true);
+        m.tabs.set_url(second, Some("https://second.example/"));
+        m.select(first);
+        assert_eq!(m.recent, vec![second, first]);
+        let (saved, workspaces) = m.snapshot();
+        let mut restored = Model::restore(&saved, Some(workspaces));
+        let active = restored.tabs.active();
+        let e = &restored.extra[&active];
+        assert!(e.keep_awake && e.reload.is_none() && e.custom_title.is_none());
+        assert_eq!(restored.recent.last(), Some(&active));
+        restored.close(active);
+        assert!(!restored.extra.contains_key(&active));
+        assert_eq!(restored.recent, vec![restored.tabs.active()]);
     }
 
     #[test]

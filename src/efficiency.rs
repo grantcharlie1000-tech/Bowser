@@ -1,10 +1,10 @@
 //! Efficiency mode: trims background work when the laptop is on battery or in Battery Saver.
 //!
 //! Everything that decides anything is a pure function over plain values, so the rules are tested
-//! without Windows. The only system calls are `GetSystemPowerStatus` (a cheap read) and
-//! `SetProcessInformation` for EcoQoS on Bowser's own process.
+//! without a desktop. Windows reads GetSystemPowerStatus and sets EcoQoS.
+//! Linux reads the power supply status and GIO power-saver profile.
 //!
-//! When efficiency is active it changes four things and nothing else:
+//! On Windows efficiency mode changes four things:
 //! * hidden tabs are asked to suspend after [`EFFICIENT_SUSPEND_AFTER`] instead of 30 s;
 //! * the tab sleep delay is capped at [`EFFICIENT_SLEEP_CAP_SECS`] (never lengthened);
 //! * every background tab is held at the low memory target straight away;
@@ -136,6 +136,24 @@ fn forced_power() -> Option<PowerState> {
 
 /// The machine's current power source. A failed query reads as mains power, so a failure never
 /// switches efficiency on.
+#[cfg(target_os = "linux")]
+pub fn current_power() -> PowerState {
+    use webkit6::{gio, prelude::*};
+    if let Some(forced) = forced_power() {
+        return forced;
+    }
+    // A battery may be present even when plugged in. Only count a
+    // discharging battery, and also honour the desktop power profile.
+    let on_battery = std::fs::read_dir("/sys/class/power_supply")
+        .into_iter().flatten().flatten().any(|supply| {
+            let read = |key| std::fs::read_to_string(supply.path().join(key)).unwrap_or_default();
+            read("type").trim() == "Battery" && read("scope").trim() != "Device"
+                && read("status").trim() == "Discharging"
+        });
+    PowerState { on_battery, battery_saver: gio::PowerProfileMonitor::get_default().is_power_saver_enabled() }
+}
+
+#[cfg(windows)]
 pub fn current_power() -> PowerState {
     if let Some(forced) = forced_power() {
         return forced;
@@ -149,6 +167,7 @@ pub fn current_power() -> PowerState {
 
 /// Turns EcoQoS (execution-speed throttling) on or off for this process only. Returns whether
 /// Windows accepted the change.
+#[cfg(windows)]
 pub fn set_process_eco_qos(on: bool) -> bool {
     use windows::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,

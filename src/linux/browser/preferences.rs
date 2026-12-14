@@ -276,6 +276,7 @@ impl Browser {
                 crate::linux::ui::send(&view, &[w.view_state().theme_only().to_json()]);
             }
             if layout {
+                w.audio_policy();
                 w.layout();
                 w.sync()
             }

@@ -371,6 +371,10 @@ impl Browser {
                 return;
             }
             id if id.starts_with("capture-") => return self.capture(id),
+            "periodic-reload" => {
+                return self.menu_list("tab", self.reload_rows(self.active()), Self::menu_action);
+            }
+            "stop-all-reloads" => return self.stop_timers(),
             "picture-in-picture" => return self.toggle_video(),
             "command-palette" => "commands",
             "zoom-in" => "in",
