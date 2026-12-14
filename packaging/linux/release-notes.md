@@ -1,7 +1,7 @@
 Bowser for Linux uses the shared Bowser interface with GTK 4 and WebKitGTK 6.0.
 
 - Manage tabs, groups, workspaces, split views, sidebar apps and shortcuts.
-- Use reader view, translation, picture in picture, feeds, notes and screenshots. Press Ctrl+Shift+O to read visible text with local Tesseract.
+- Use reader view, translation, picture in picture, feeds, notes and screenshots. Search for `ocr` in Quick Commands to read visible text with local Tesseract.
 - Manage saved logins and cards with your desktop keyring. Use encrypted profile backups to move your data.
 - Review extension permissions and run supported extensions, including Bowser Shield.
 - Turn on automatic updates at `bowser://settings/updates`. Updates are off by default.

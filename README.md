@@ -12,7 +12,7 @@ cargo build --release --locked
 ./target/release/bowser --dev
 ```
 
-Install the launcher with `python3 tools/install-linux.py`. Open Settings with Ctrl+Comma. Use Ctrl+Shift+O to read text from a page image. The [Linux guide](docs/linux.md#linux-updates) explains opt-in updates and Debian packaging.
+Install the launcher with `python3 tools/install-linux.py`. Type `bowser://settings` in the address bar to open Settings. Press Ctrl+Comma to go directly to Passwords. Use **More tools** and **Extract visible text** to run OCR. The [Linux guide](docs/linux.md#linux-updates) explains opt-in updates and Debian packaging.
 
 Linux runs Bowser’s shared toolbar, tabs, panels, settings and internal pages on WebKitGTK. Use `bowser://settings/extensions` for extensions and `bowser://settings/updates` for updates. Linux release tags start with `linux-v`. See the [Linux release steps](docs/releasing-linux.md).
 

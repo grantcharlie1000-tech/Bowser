@@ -274,6 +274,8 @@ pub static BUILTINS: &[CommandDef] = &[
     // --- end toolbars and feeds ---
     // --- latency (fix E): Ctrl+B was a hardcoded key in the window procedure; now it is rebindable ---
     def("bookmarks-panel", "Bookmarks panel", "Open the Bookmarks side panel", C::Bookmarks, &["Ctrl+B"], Cmd, native!(run_bookmarks_panel)),
+    #[cfg(target_os = "linux")]
+    def("ocr", "Extract visible text (OCR)", "Read text from the visible page with local Tesseract", C::Tools, &[], Page, Action("ocr")),
 ];
 
 /// The command with this id, if it is a built-in.

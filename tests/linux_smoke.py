@@ -1396,6 +1396,26 @@ def language_test(root, base):
             key("ctrl+shift+w")
     print("Installed OCR language selection passed", flush=True)
 
+    (data / "keybindings.txt").write_text("bowser-keys-v1\nbind\tocr\tCtrl+Alt+8\n")
+    with start("--data-dir", data, base + "/ocr") as proc:
+        window(proc, "Canvas ready")
+        accessible("Address and search bar", "entry")
+        key("ctrl+shift+k")
+        accessible("Command palette")
+        xdo("type", "--delay", "60", "ocr")
+        key("Return")
+        window(proc, "Extracted text")
+        key("Escape")
+        window(proc, "Canvas ready")
+        key("ctrl+alt+8")
+        window(proc, "Extracted text")
+        key("Return")
+        window(proc, "Canvas ready")
+        key("ctrl+v")
+        window(proc, "Result ORANGE FOREST")
+        key("ctrl+shift+w")
+    print("Quick Commands and a dedicated OCR shortcut passed", flush=True)
+
 
 def wayland_test(root, base):
     # A nested desktop lets the test send input without giving the browser

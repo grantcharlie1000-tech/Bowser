@@ -112,7 +112,7 @@ export const PAGE_TOOLS_ROWS: readonly RowSpec[] = [
   S('ptCaptureDir', 'Folder', LINUX ? 'Leave blank to use Pictures/Bowser.' : '', 'capture screenshot folder directory save pictures location Capture folder Where captures are saved. Empty is Pictures\\Bowser. A folder on this PC, such as C:\\Users\\you\\Pictures.'),
   S('ptCaptureName', 'File name', '', 'capture screenshot file name template pattern date time Capture file name Use {host}, {title}, {date}, {time} and {mode} (visible, full or selection).'),
   S('ptCaptureFormat', 'Format', '', 'capture screenshot format png jpeg jpg image type Capture format PNG keeps every pixel. JPEG makes smaller files.'),
-  ...(LINUX ? [S('ptOcr', 'Text recognition language', 'Ctrl+Shift+O reads visible text on this device.', 'tesseract OCR copy extract screenshot installed language packs')] : []),
+  ...(LINUX ? [S('ptOcr', 'Text recognition language', 'Choose Extract visible text in More tools to run OCR on this device.', 'tesseract OCR copy extract screenshot installed language packs')] : []),
   S('ptSpatial', 'Link keys', '', 'spatial navigation links keyboard arrow shift focus move Move between links with Shift and the arrow keys Shift+arrow keys jump to the nearest link, Enter opens it and Ctrl+Enter opens it in a new tab. Not used while you type in a text field.'),
   S('ptZoomScope', 'Zoom scope', '', 'zoom tab site scope page remember per Page zoom belongs to The site keeps its zoom for every tab and the next visit. The tab keeps the zoom you set for every page it shows.'),
   S('ptWheelZoom', 'Wheel zoom', '', 'zoom ctrl scroll wheel mouse Zoom with Ctrl and the mouse wheel Off, Ctrl+scroll does nothing to the page. The zoom shortcuts still work.'),

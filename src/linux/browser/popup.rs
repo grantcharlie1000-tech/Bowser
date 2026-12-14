@@ -37,14 +37,6 @@ impl Browser {
                 gtk::accessible::Property::Label(title),
                 gtk::accessible::Property::Modal(true),
             ]);
-            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) {
-                let previous = focus.downgrade();
-                pop.connect_unmap(move |_| {
-                    if let Some(widget) = previous.upgrade().filter(|w| w.is_mapped()) {
-                        widget.grab_focus();
-                    }
-                });
-            }
             // Keep the site under the dialog from showing through its controls.
             let bg = self.browser_palette().0.window;
             view.set_background_color(&gdk::RGBA::new(
@@ -186,7 +178,17 @@ impl Browser {
             move |_, _, _, _| w.close_popup()
         ));
         backdrop.add_controller(click);
-        gtk::Overlay::builder().child(&backdrop).build()
+        let pop = gtk::Overlay::builder().child(&backdrop).build();
+        // GTK otherwise moves focus to the toolbar when the popup disappears.
+        if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) {
+            let previous = focus.downgrade();
+            pop.connect_unmap(move |_| {
+                if let Some(widget) = previous.upgrade().filter(|w| w.is_mapped()) {
+                    widget.grab_focus();
+                }
+            });
+        }
+        pop
     }
 
     pub(super) fn show_popup(

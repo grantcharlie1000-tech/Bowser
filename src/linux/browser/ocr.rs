@@ -147,7 +147,7 @@ impl Browser {
         ));
         content.append(
             &gtk::Label::builder()
-                .label("Text recognition language (Ctrl+Shift+O)")
+                .label("Text recognition language")
                 .xalign(0.0)
                 .build(),
         );

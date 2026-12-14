@@ -30,12 +30,12 @@ const MENU: &[(&str, &str, &str)] = &[
     ("Downloads", "downloads", "Ctrl+J"),
     ("Notes", "notes", "Ctrl+Shift+N"),
     ("Find in page", "find", "Ctrl+F"),
-    ("Extract visible text", "ocr", "Ctrl+Shift+O"),
+    ("Extract visible text", "ocr", ""),
     ("Reader view", "reader", "Ctrl+Alt+R"),
     ("Open file", "open", "Ctrl+O"),
     ("Save web archive", "save", "Ctrl+S"),
     ("Print", "print", "Ctrl+P"),
-    ("Settings", "settings", "Ctrl+,"),
+    ("Settings", "settings", ""),
 ];
 
 fn row(label: &str, hint: &str) -> gtk::Button {

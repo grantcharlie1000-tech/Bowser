@@ -108,7 +108,7 @@ Type an address or search in the address bar. Local matches come from bookmarks 
 | Quick Commands | Ctrl+Shift+K |
 | Add or show bookmarks | Ctrl+D or Ctrl+B |
 | Find in page or use reader view | Ctrl+F or Ctrl+Alt+R |
-| Extract visible text | Ctrl+Shift+O |
+| Make a note from selected text, or run OCR if nothing is selected | Ctrl+Shift+O |
 | History, downloads, notes | Ctrl+H, Ctrl+J, Ctrl+Shift+N |
 | Open a file, save a web archive, print | Ctrl+O, Ctrl+S, Ctrl+P |
 | Zoom in, zoom out, reset zoom | Ctrl+Plus, Ctrl+Minus, Ctrl+0 |
@@ -117,7 +117,7 @@ Type an address or search in the address bar. Local matches come from bookmarks 
 | Fill a saved password | Ctrl+Shift+L |
 | Undo tab organisation | Ctrl+Shift+Z |
 | Privacy dashboard | Ctrl+Shift+Delete |
-| Settings | Ctrl+Comma |
+| Passwords and autofill in Settings | Ctrl+Comma |
 | Full screen or Web Inspector | F11 or F12 |
 
 Quick Commands searches open tabs, workspaces, commands, history and bookmarks. Choose **Settings** or type `bowser://settings`. Search by setting name. Open advanced settings for the full list. Direct links work in either view.
@@ -142,7 +142,11 @@ To try the included **Bowser Shield**, choose **Install unpacked** and select `e
 
 ### Extract visible text
 
-Open a regular web page and press Ctrl+Shift+O or choose **Extract visible text**. Bowser sends the visible page image to local Tesseract in memory. It shows the result in a separate dialog. Select **Copy all** to put it on the clipboard. No image is saved or uploaded. Private and guest pages cannot use this feature. Bowser does not scan images in the background for spoilers.
+On a regular web page, open **More tools** and choose **Extract visible text**. You can also press Ctrl+Shift+K and type `ocr` in Quick Commands. To assign a dedicated key, look for **Extract visible text (OCR)** in Settings under **Shortcuts**.
+
+The default Ctrl+Shift+O shortcut runs OCR when no text is selected. With a selection, it creates a note instead.
+
+Bowser sends the visible page image to local Tesseract in memory. It shows the result in a separate dialog. Select **Copy all** to put it on the clipboard. No image is saved or uploaded. Private and guest pages cannot use this feature. Bowser does not scan images in the background for spoilers.
 
 To read a different language, install its Tesseract data package, for example `tesseract-ocr-fra` for French. Open `bowser://settings/pagetools` and select the language under **Text recognition language**. English is the default when installed. If a scan misses small text, zoom in first. A scan can take up to 20 seconds.
 
