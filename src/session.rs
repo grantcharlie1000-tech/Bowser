@@ -751,12 +751,15 @@ pub fn valid_slot_id(id: &str) -> bool {
 }
 
 /// A new, unique slot id: the time in milliseconds (zero-padded, so ids sort oldest first) and
-/// the process id.
+/// the process id and a counter for windows opened in the same millisecond.
 pub fn new_slot_id() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    format!("{millis:012x}-{:x}", std::process::id())
+    format!("{millis:012x}-{:x}-{serial:08x}", std::process::id())
 }
 
 /// The folder of the further window `id`.
@@ -1611,6 +1614,7 @@ mod tests {
     fn slot_ids_are_safe_path_components() {
         let id = new_slot_id();
         assert!(valid_slot_id(&id), "{id}");
+        assert_ne!(id, new_slot_id());
         for bad in ["", "..", "a/b", "a\\b", "C:", "ABC", "x", &"a".repeat(41)] {
             assert!(!valid_slot_id(bad), "{bad}");
         }
