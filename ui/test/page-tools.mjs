@@ -20,6 +20,27 @@ globalThis.window = { chrome: { webview: { postMessage() {}, addEventListener() 
 const logic = await bundle('page-tools-logic.ts');
 const page = await bundle('settings-page-logic.ts');
 
+test('Linux lists only installed text recognition languages and checks the selection', async () => {
+  globalThis.window.chrome.webview.platform = 'linux';
+  try {
+    const linux = await bundle('page-tools-logic.ts', 'linux');
+    assert.ok(linux.PAGE_TOOLS_ROWS.some((row) => row.id === 'ptOcr'));
+    assert.ok(!logic.PAGE_TOOLS_ROWS.some((row) => row.id === 'ptOcr'));
+    const state = { ocr: ['eng', 'chi_sim'], selected: 'eng', error: '' };
+    assert.deepEqual(linux.parseOcrSnapshot(state).codes, state.ocr);
+    assert.equal(linux.ocrLabel('eng'), 'English');
+    assert.equal(linux.ocrLabel('chi_sim'), 'Chinese (Simplified)');
+    assert.equal(linux.ocrLabel('eng_old'), 'eng_old');
+    for (const ocr of [['osd'], ['eng', '--help'], ['eng', 'eng'], [1], ['eng', '../file'], ['deu']]) {
+      assert.equal(linux.parseOcrSnapshot({ ...state, ocr }), null);
+    }
+    assert.deepEqual(linux.parseOcrSnapshot({ ...state, ocr: [], selected: '' }).codes, []);
+    assert.equal(linux.isCaptureDir('/home/user/Images'), true);
+    assert.equal(linux.isCaptureDir('/home/user/../Images'), false);
+    assert.equal(linux.isCaptureDir('D:\\Images'), false);
+  } finally { delete globalThis.window.chrome.webview.platform; }
+});
+
 const defaults = JSON.parse(readFileSync(join(here, 'fixtures', 'page-tools-snapshot.json'), 'utf8'));
 
 test('the snapshot Rust writes parses, and anything partial or extended is refused', () => {

@@ -4,10 +4,12 @@
 // uses often are the page's core rows; the rest sit behind its "More options" (settings-page-logic.ts
 // decides which, by row id). Words and checks live in page-tools-logic.ts.
 import { el } from './dom';
+import { LINUX } from './platform';
+import { selectField, type SelectField } from './panels/select';
 import type { PanelFields, SettingsSection, SnapshotMsg } from './protocol';
 import {
   CAPTURE_FORMATS, READER_FONTS, READER_LINE, READER_SIZE, READER_THEMES, READER_WIDTH, ZOOM_SCOPES, isCaptureDir, isCaptureName, parsePageToolsSnapshot, setFields,
-  MAX_DIR, MAX_TEMPLATE, type CaptureFormat, type PageToolsKey, type PageToolsSnapshot, type ReaderFont, type ReaderTheme, type ZoomScope,
+  ocrLabel, parseOcrSnapshot, MAX_DIR, MAX_TEMPLATE, type CaptureFormat, type PageToolsKey, type PageToolsSnapshot, type ReaderFont, type ReaderTheme, type ZoomScope,
 } from './page-tools-logic';
 
 export interface PageToolsHost {
@@ -79,7 +81,7 @@ export function mountPageToolsSection(host: PageToolsHost): PageToolsSection {
 
   const capture = host.card('pagetools', 'Capture');
   const dir = textField('Capture folder', MAX_DIR, '', (value) => {
-    if (!isCaptureDir(value)) { host.toast('Use a folder on this PC.', false); return false; }
+    if (!isCaptureDir(value)) { host.toast(LINUX ? 'Use an absolute folder path.' : 'Use a folder on this PC.', false); return false; }
     put('pt_capture_dir', value);
     return true;
   });
@@ -95,6 +97,10 @@ export function mountPageToolsSection(host: PageToolsHost): PageToolsSection {
   const format = host.segmentedControl<CaptureFormat>('Capture format', CAPTURE_FORMATS.map((f) => [f, CAPTURE_LABELS[f]] as const), (value) => put('pt_capture_format', value));
   host.row(capture, 'ptCaptureFormat', format.root);
   painters.push((s) => format.set(s.s.pt_capture_format));
+
+  let ocr: SelectField<string> | null = null;
+  const languages = el('div', 'sp-select-host');
+  if (LINUX) host.row(capture, 'ptOcr', languages);
 
   const pages = host.card('pagetools', 'Pages');
   toggle(pages, 'ptSpatial', 'pt_spatial_nav');
@@ -126,6 +132,26 @@ export function mountPageToolsSection(host: PageToolsHost): PageToolsSection {
 
   return {
     receive(message) {
+      if (LINUX && 'ocr' in message.d) {
+        const state = parseOcrSnapshot(message.d);
+        if (!state) return;
+        if (state.error) host.toast(state.error, false);
+        if (ocr) { ocr.set(state.selected); return; }
+        if (!state.codes.length) {
+          languages.textContent = 'Install Tesseract and a language pack.';
+          return;
+        }
+        ocr = selectField({
+          options: state.codes.map((code) => ({ value: code, label: ocrLabel(code) })),
+          label: 'Text recognition language',
+          placeholder: 'Choose a language',
+          minListWidth: 224,
+          value: state.selected,
+          onChange: (code) => host.send({ a: 'ocrlang', text: code }),
+        });
+        languages.replaceChildren(ocr.root);
+        return;
+      }
       const parsed = parsePageToolsSnapshot(message.d);
       if (!parsed) return;
       for (const paint of painters) paint(parsed);

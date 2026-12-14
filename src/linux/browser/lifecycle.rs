@@ -179,22 +179,26 @@ impl Browser {
                 .is_none_or(|e| !e.keep_awake && e.reload.is_none())
     }
 
+    pub(super) fn efficiency_active(&self, mode: settings::EfficiencyMode) -> bool {
+        let power = match self.lifecycle.power.get() {
+            Some((at, p)) if at.elapsed() < Duration::from_secs(60) => p,
+            _ => {
+                let p = efficiency::current_power();
+                self.lifecycle.power.set(Some((Instant::now(), p)));
+                p
+            }
+        };
+        efficiency::efficiency_active(mode, power)
+    }
+
     fn check_sleep(self: &Rc<Self>, pressure: bool) {
         let policy = {
             let s = self.shared.settings.borrow();
             if !pressure && !s.sleep_enabled {
                 return;
             }
-            let power = match self.lifecycle.power.get() {
-                Some((at, p)) if at.elapsed() < Duration::from_secs(60) => p,
-                _ => {
-                    let p = efficiency::current_power();
-                    self.lifecycle.power.set(Some((Instant::now(), p)));
-                    p
-                }
-            };
             efficiency::background_policy(
-                efficiency::efficiency_active(s.efficiency_mode, power),
+                self.efficiency_active(s.efficiency_mode),
                 s.sleep_enabled,
                 s.sleep_after_secs,
             )

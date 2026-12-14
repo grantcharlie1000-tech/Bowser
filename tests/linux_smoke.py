@@ -451,6 +451,27 @@ def extension_test(root, base):
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
 
 
+def language_test(root, base):
+    data = root / "Language"
+    selected = data / "ocr-language.txt"
+    packs = subprocess.check_output(["tesseract", "--list-langs"], text=True).splitlines()
+    choices = [("e", "n", "eng")]
+    if "deu" in packs:
+        choices.insert(0, ("g", "e", "deu"))
+    for first, second, code in choices:
+        with start("--data-dir", data, base + "/page.html") as proc:
+            window(proc, "Agent fixture")
+            visit("bowser://settings/pagetools")
+            window(proc, "Settings")
+            press_control("Search settings")
+            xdo("type", "--delay", "70", "ocr")
+            press_control("Text recognition language", "combo box")
+            key(first, second, "Return")
+            until(lambda: selected.is_file() and selected.read_text() == code, "saved OCR language")
+            key("ctrl+shift+w")
+    print("Installed OCR language selection passed", flush=True)
+
+
 def settings_test(root, base):
     data = root / "Preferences"
     data.mkdir()
@@ -902,6 +923,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            language_test(Path(temp), url)
             extension_test(Path(temp), url)
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)

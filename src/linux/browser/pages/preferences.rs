@@ -37,7 +37,7 @@ impl Browser {
                 &p.search_provider_file(),
             )
             .is_default(),
-            efficiency_active: false,
+            efficiency_active: self.efficiency_active(s.efficiency_mode),
             auto_update: channel.is_some_and(|c| c.enabled()),
             history_enabled: p.history_enabled(),
             guest,
@@ -221,6 +221,7 @@ impl Browser {
         let f = match cmd {
             Command::Ready => {
                 self.settings_snapshot(view, Ack::None, "");
+                self.ocr_settings(view, None);
                 if section == Some(Section::Passwords) {
                     vault.refresh(self, view)
                 }
@@ -293,6 +294,16 @@ impl Browser {
             vault.command(self, view, action);
         } else if let Some(action) = address::map_command(&f) {
             self.address_settings(view, Some(self.change_address(action)));
+        } else if f.a == "ocrlang"
+            && f.text.is_some()
+            && f.id.is_none()
+            && f.on.is_none()
+            && f.url.is_none()
+            && f.n.is_none()
+            && f.before.is_none()
+            && f.parent.is_none()
+        {
+            self.ocr_settings(view, f.text);
         } else if let Some(change) = tools::map_command(&f) {
             let result = self.save_settings(|s| s.page_tools.set(&change.key, &change.value));
             ui::send(

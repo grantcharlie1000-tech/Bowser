@@ -55,6 +55,25 @@ export function parsePageToolsSnapshot(d: SnapshotMsg['d']): PageToolsSnapshot |
   return { s: v as unknown as PageToolsValues, guest: d.guest, ack: d.ack, error: d.error };
 }
 
+export interface OcrSnapshot { codes: string[]; selected: string; error: string }
+
+export function parseOcrSnapshot(d: SnapshotMsg['d']): OcrSnapshot | null {
+  const { ocr, selected, error } = d;
+  if (Object.keys(d).length !== 3 || !Array.isArray(ocr) || ocr.length > 256
+    || !ocr.every((code): code is string => typeof code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(code) && code !== 'osd' && code !== 'equ')
+    || new Set(ocr).size !== ocr.length || typeof selected !== 'string' || typeof error !== 'string'
+    || (ocr.length > 0 ? !ocr.includes(selected) : selected !== '')) return null;
+  return { codes: ocr, selected, error };
+}
+
+export function ocrLabel(code: string): string {
+  if (code === 'chi_sim') return 'Chinese (Simplified)';
+  if (code === 'chi_tra') return 'Chinese (Traditional)';
+  if (!/^[a-z]{3}$/.test(code)) return code;
+  try { return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) ?? code; }
+  catch { return code; }
+}
+
 /** Match the platform rules in src/page_tools.rs. */
 export function isCaptureDir(text: string): boolean {
   if (text === '') return true;
@@ -93,6 +112,7 @@ export const PAGE_TOOLS_ROWS: readonly RowSpec[] = [
   S('ptCaptureDir', 'Folder', LINUX ? 'Leave blank to use Pictures/Bowser.' : '', 'capture screenshot folder directory save pictures location Capture folder Where captures are saved. Empty is Pictures\\Bowser. A folder on this PC, such as C:\\Users\\you\\Pictures.'),
   S('ptCaptureName', 'File name', '', 'capture screenshot file name template pattern date time Capture file name Use {host}, {title}, {date}, {time} and {mode} (visible, full or selection).'),
   S('ptCaptureFormat', 'Format', '', 'capture screenshot format png jpeg jpg image type Capture format PNG keeps every pixel. JPEG makes smaller files.'),
+  ...(LINUX ? [S('ptOcr', 'Text recognition language', 'Ctrl+Shift+O reads visible text on this device.', 'tesseract OCR copy extract screenshot installed language packs')] : []),
   S('ptSpatial', 'Link keys', '', 'spatial navigation links keyboard arrow shift focus move Move between links with Shift and the arrow keys Shift+arrow keys jump to the nearest link, Enter opens it and Ctrl+Enter opens it in a new tab. Not used while you type in a text field.'),
   S('ptZoomScope', 'Zoom scope', '', 'zoom tab site scope page remember per Page zoom belongs to The site keeps its zoom for every tab and the next visit. The tab keeps the zoom you set for every page it shows.'),
   S('ptWheelZoom', 'Wheel zoom', '', 'zoom ctrl scroll wheel mouse Zoom with Ctrl and the mouse wheel Off, Ctrl+scroll does nothing to the page. The zoom shortcuts still work.'),
@@ -108,4 +128,4 @@ export const PAGE_TOOLS_ROWS: readonly RowSpec[] = [
 ];
 
 /** The rows a person changes often enough to see without opening "More options". */
-export const PAGE_TOOLS_CORE: readonly string[] = ['ptCaptureDir'];
+export const PAGE_TOOLS_CORE: readonly string[] = LINUX ? ['ptCaptureDir', 'ptOcr'] : ['ptCaptureDir'];

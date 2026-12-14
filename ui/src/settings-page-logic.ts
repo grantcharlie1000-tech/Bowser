@@ -681,7 +681,7 @@ export const AREAS: readonly AreaSpec[] = [
     group('suggestions', 'Address bar suggestions', 'address', ['ddTyping', 'ddBadge', 'ddTypedHistory', 'ddTypedSearches', 'ddHistoryButton', 'ddMax', 'ddPriorityBookmarks', 'ddPriorityDirect', 'ddSources']),
     group('bookmarks', 'Bookmarks', 'bookmarks', ['bmNewTab', 'bmSingleClick', 'bmConfirm', 'bmMetadata', 'bmDialog']),
     group('translate', 'Translation', 'pagetools', ['translateOffer', 'translateAuto', 'translateTarget']),
-    group('capture', 'Screenshots', 'pagetools', ['ptCaptureDir', 'ptCaptureName', 'ptCaptureFormat']),
+    group('capture', 'Screenshots', 'pagetools', ['ptCaptureDir', 'ptCaptureName', 'ptCaptureFormat', ...(LINUX ? ['ptOcr'] : [])]),
     group('reader', 'Reader view', 'pagetools', ['ptReaderFont', 'ptReaderSize', 'ptReaderLine', 'ptReaderWidth', 'ptReaderTheme', 'ptReaderVertical', 'ptReaderIcon', 'ptReaderTime']),
     group('pageTools', 'Page tools', 'pagetools', ['ptPip', 'ptSpatial']),
     group('feeds', 'Feeds', 'address', ['feedsOpen', 'feedsDetect', 'feedsRefresh']),

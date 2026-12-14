@@ -181,7 +181,7 @@ fn cap_utf16(text: &str, max: usize) -> String {
 /// page actions, bookmarks, notes, then recent history (newest first, one row per address). Types the
 /// user hid are left out. Capped per type and to a byte budget (history goes first, then bookmarks,
 /// then notes), so the page message always fits.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(windows, test))]
 pub(crate) fn html_items(data: &PaletteData, options: &Options) -> Vec<HtmlItem> {
     html_items_with_favicons(data, options, |_| None, |_| None)
 }

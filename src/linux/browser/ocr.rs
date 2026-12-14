@@ -20,11 +20,18 @@ fn languages() -> Vec<String> {
     let Ok(output) = Command::new(TESSERACT).arg("--list-langs").output() else {
         return vec![];
     };
-    String::from_utf8_lossy(&output.stdout)
+    if !output.status.success() {
+        return vec![];
+    }
+    let mut codes: Vec<_> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|code| valid_language(code))
+        .take(256)
         .map(str::to_owned)
-        .collect()
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    codes
 }
 
 fn recognize(png: Vec<u8>, language: &str) -> Result<String, String> {
@@ -75,6 +82,45 @@ impl Browser {
             .unwrap_or_default()
     }
 
+    fn save_ocr_language(&self, codes: &[String], requested: &str) -> Result<(), String> {
+        if !codes.iter().any(|s| s == requested) {
+            return Err("Choose an installed language pack.".into());
+        }
+        let path = self.shared.profile.root().join("ocr-language.txt");
+        productivity::atomic_write(&path, requested.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    pub(super) fn ocr_settings(self: &Rc<Self>, view: &WebView, requested: Option<String>) {
+        use crate::{chrome_host::protocol::snap_json, linux::ui};
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            #[weak]
+            view,
+            async move {
+                let codes = gio::spawn_blocking(languages).await.unwrap_or_default();
+                if !w.showing(&view) {
+                    return;
+                }
+                let error = requested
+                    .as_deref()
+                    .and_then(|code| w.save_ocr_language(&codes, code).err());
+                let language = w.ocr_language(&codes);
+                let message = snap_json("pagetools", |out| {
+                    out.array("ocr", |a| {
+                        for code in &codes {
+                            a.string(code);
+                        }
+                    });
+                    out.string("selected", &language);
+                    out.string("error", error.as_deref().unwrap_or(""));
+                })
+                .expect("pagetools is a panel token");
+                ui::send(&view, &[message]);
+            }
+        ));
+    }
+
     pub(super) fn ocr_options(self: &Rc<Self>, content: &gtk::Box) {
         let codes = languages();
         if codes.is_empty() {
@@ -92,11 +138,10 @@ impl Browser {
             #[weak(rename_to=w)]
             self,
             move |list| {
-                if let Some(code) = codes.get(list.selected() as usize) {
-                    let path = w.shared.profile.root().join("ocr-language.txt");
-                    if let Err(e) = productivity::atomic_write(&path, code.as_bytes()) {
-                        w.message(&e.to_string())
-                    }
+                if let Some(code) = codes.get(list.selected() as usize)
+                    && let Err(e) = w.save_ocr_language(&codes, code)
+                {
+                    w.message(&e)
                 }
             }
         ));
