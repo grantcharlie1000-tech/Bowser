@@ -1377,6 +1377,15 @@ def saved_sessions_test(root, base):
     print("Save all tabs, private exclusion and direct session picker passed", flush=True)
 
 
+def dismiss_ocr(proc, action):
+    dialog = window(proc, "Extracted text")
+    key(action)
+    # GTK finishes the button animation before closing the modal dialog.
+    until(lambda: dialog not in xdo("search", "--onlyvisible", "--pid", str(proc.pid)).splitlines(),
+          "OCR dialog to close")
+    window(proc, "Canvas ready")
+
+
 def language_test(root, base):
     data = root / "Language"
     selected = data / "ocr-language.txt"
@@ -1404,13 +1413,9 @@ def language_test(root, base):
         accessible("Command palette")
         xdo("type", "--delay", "60", "ocr")
         key("Return")
-        window(proc, "Extracted text")
-        key("Escape")
-        window(proc, "Canvas ready")
+        dismiss_ocr(proc, "Escape")
         key("ctrl+alt+8")
-        window(proc, "Extracted text")
-        key("Return")
-        window(proc, "Canvas ready")
+        dismiss_ocr(proc, "Return")
         key("ctrl+v")
         window(proc, "Result ORANGE FOREST")
         key("ctrl+shift+w")
@@ -1976,9 +1981,7 @@ def desktop_test(root, base):
         visit(base + "/ocr")
         window(proc, "Canvas ready")
         key("ctrl+shift+o")
-        window(proc, "Extracted text")
-        key("Return")
-        window(proc, "Canvas ready")
+        dismiss_ocr(proc, "Return")
         key("ctrl+v")
         window(proc, "Result ORANGE FOREST")
         print("Local OCR and explicit copy passed", flush=True)
