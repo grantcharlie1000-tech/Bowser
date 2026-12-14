@@ -7,10 +7,12 @@ Bowser is an experimental browser written in Rust. It uses GTK 4 and WebKitGTK o
 See the [Linux guide](docs/linux.md) for installation, features, limitations and desktop tests. On Debian 13 or Ubuntu 24.04 with a current stable Rust toolchain, run these commands from this directory.
 
 ```sh
-sudo apt install build-essential pkg-config libwebkitgtk-6.0-dev
+sudo apt install build-essential pkg-config libwebkitgtk-6.0-dev curl ca-certificates tesseract-ocr tesseract-ocr-eng
 cargo build --release --locked
 ./target/release/bowser --dev
 ```
+
+Install the launcher with `python3 tools/install-linux.py`. Open Settings with Ctrl+Comma. Use Ctrl+Shift+O to read text from a page image. The [Linux guide](docs/linux.md#linux-updates) explains opt-in updates and Debian packaging.
 
 The sections below describe the Windows version. The Linux version has its own interface and release process.
 

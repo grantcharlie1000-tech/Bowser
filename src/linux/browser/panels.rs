@@ -1,7 +1,7 @@
 use super::*;
-use crate::{internal_page::InternalPage, navigation::SearchEngine};
+use crate::internal_page::InternalPage;
 
-fn title(text: &str) -> gtk::Label {
+pub(super) fn title(text: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
         .xalign(0.0)
@@ -37,7 +37,7 @@ impl Browser {
         content.set_halign(gtk::Align::Center);
         content.set_size_request(440, -1);
         match page {
-            Some(InternalPage::Settings(_)) => self.settings_panel(&content),
+            Some(InternalPage::Settings(section)) => self.settings_panel(&content, section),
             Some(InternalPage::History) => {
                 content.append(&title("History"));
                 self.links(&content, true, 500);
@@ -130,7 +130,11 @@ impl Browser {
                 }
             }
         }
-        scroll(&content)
+        let view = scroll(&content);
+        if matches!(page, Some(InternalPage::Settings(_))) {
+            view.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+        }
+        view
     }
 
     fn links(self: &Rc<Self>, content: &gtk::Box, history: bool, limit: usize) {
@@ -204,109 +208,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn change_setting(self: &Rc<Self>, edit: impl FnOnce(&mut Settings)) {
-        let mut s = self.shared.settings.borrow().clone();
-        edit(&mut s);
-        let blocker = s.blocker_enabled != self.shared.settings.borrow().blocker_enabled;
-        let filter = if blocker {
-            match crate::blocker::webkit::compile(self.shared.profile.root(), &s, false) {
-                Ok(filter) => filter,
-                Err(e) => {
-                    self.message(&e);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        if let Err(e) = settings::save(&self.shared.profile.settings_file(), &s) {
-            self.message(&format!("Cannot save settings: {e}"));
-            return;
-        }
-        if blocker {
-            self.shared.filters.borrow_mut()[0] = filter;
-        }
-        self.shared.settings.replace(s);
-        for w in self.shared.windows.borrow().iter() {
-            w.layout();
-            w.sync();
-            for (&id, view) in w.views.borrow().iter() {
-                if let Some(manager) = view.user_content_manager() {
-                    self.shared.configure_content(&manager, w.private(id))
-                }
-            }
-        }
-        self.message("Settings saved. Reload open pages to apply content changes.");
-    }
-
-    fn settings_panel(self: &Rc<Self>, content: &gtk::Box) {
-        content.append(&title("Settings"));
-        let settings = self.shared.settings.borrow();
-        let engines = SearchEngine::ALL;
-        let select = gtk::DropDown::from_strings(&engines.map(|e| e.label()));
-        select.set_selected(
-            engines
-                .iter()
-                .position(|e| Some(*e) == settings.search_engine)
-                .unwrap_or_default() as u32,
-        );
-        select.connect_selected_notify(glib::clone!(
-            #[weak(rename_to=w)]
-            self,
-            move |select| {
-                w.change_setting(|s| {
-                    s.search_engine = engines.get(select.selected() as usize).copied()
-                });
-            }
-        ));
-        content.append(
-            &gtk::Label::builder()
-                .label("Search engine")
-                .xalign(0.0)
-                .build(),
-        );
-        content.append(&select);
-        let toggle = |text: &str, value: bool, edit: fn(&mut Settings, bool)| {
-            let check = gtk::CheckButton::builder()
-                .label(text)
-                .active(value)
-                .build();
-            check.connect_toggled(glib::clone!(
-                #[weak(rename_to=w)]
-                self,
-                move |b| w.change_setting(|s| edit(s, b.is_active()))
-            ));
-            content.append(&check);
-        };
-        toggle(
-            "Vertical tabs",
-            settings.tab_layout == settings::TabLayout::Vertical,
-            |s, on| {
-                s.tab_layout = if on {
-                    settings::TabLayout::Vertical
-                } else {
-                    settings::TabLayout::ToolbarTop
-                }
-            },
-        );
-        toggle(
-            "Open new tabs next to the active tab",
-            settings.new_tab_beside_active,
-            |s, on| s.new_tab_beside_active = on,
-        );
-        toggle(
-            "Block ads and trackers",
-            settings.blocker_enabled,
-            |s, on| s.blocker_enabled = on,
-        );
-        toggle("Spoiler protection", settings.spoiler.enabled, |s, on| {
-            s.spoiler.enabled = on
-        });
-        toggle(
-            "Ask where to save downloads",
-            settings.ask_download_location,
-            |s, on| s.ask_download_location = on,
-        );
+    pub(super) fn history_options(self: &Rc<Self>, content: &gtk::Box) {
         let history = gtk::CheckButton::builder()
             .label("Remember browsing history")
             .active(self.shared.profile.history_enabled())
@@ -371,6 +273,9 @@ impl Browser {
                 dialog.present();
             }),
         ));
+    }
+
+    pub(super) fn profile_options(self: &Rc<Self>, content: &gtk::Box) {
         if !self.shared.profile.is_guest() {
             content.append(&title("Profiles"));
             let root = profile::app_data_dir().unwrap();
@@ -415,11 +320,6 @@ impl Browser {
                 }),
             ));
         }
-        content.append(&gtk::Label::new(Some(concat!(
-            "Bowser ",
-            env!("CARGO_PKG_VERSION"),
-            " · WebKitGTK"
-        ))));
     }
 
     pub(super) fn library(self: &Rc<Self>, key: &str) {

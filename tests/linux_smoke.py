@@ -1,8 +1,10 @@
 """Run with dbus-run-session -- xvfb-run -a python3 tests/linux_smoke.py [binary]."""
 import contextlib
+import hashlib
 import http.server
 import json
 import os
+import platform
 from pathlib import Path
 import socket
 import subprocess
@@ -20,11 +22,32 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         page = self.path.split("?")[0]
-        if page == "/filter":
+        if page == "/ocr":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<canvas width="780" height="200"></canvas><script>
+                const ctx = document.querySelector('canvas').getContext('2d');
+                ctx.fillStyle = 'white'; ctx.fillRect(0, 0, 780, 200);
+                ctx.font = 'bold 64px sans-serif'; ctx.fillStyle = 'black';
+                ctx.fillText('ORANGE FOREST', 45, 105);
+                document.addEventListener('paste', e => {
+                    document.title = 'Result ' + e.clipboardData.getData('text').trim();
+                });
+                document.title = 'Canvas ready';
+                </script>"""
+        elif page == "/zoom":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<script>
+                function measure() { document.title = 'Width ' + window.innerWidth; }
+                window.addEventListener('resize', measure);
+                measure();
+                </script>"""
+        elif page == "/filter":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             body = b"""<script src="/bowser-blocked.js"></script><script>
-                document.title = window.tracked ? 'Failed' : 'Blocked script';
+                document.title = window.tracked ? 'Loaded script' : 'Blocked script';
                 </script>"""
         elif page == "/bowser-blocked.js":
             self.send_response(200)
@@ -69,8 +92,8 @@ def until(predicate, name):
 
 
 @contextlib.contextmanager
-def start(*args):
-    proc = subprocess.Popen([BROWSER, *args], stdout=subprocess.PIPE, text=True)
+def start(*args, binary=BROWSER, env=None):
+    proc = subprocess.Popen([binary, *args], stdout=subprocess.PIPE, text=True, env=env)
     try:
         yield proc
         assert proc.wait(timeout=10) == 0
@@ -160,6 +183,78 @@ def visit(url):
     key("Return")
 
 
+def update_test(root, base):
+    if os.geteuid() == 0 or platform.machine() not in ("x86_64", "aarch64"):
+        print("Per-user updates are disabled here")
+        return
+    home = root / "Update home"
+    home.mkdir(mode=0o700)
+    installed = home / ".local/bin/bowser"
+    installed.parent.mkdir(parents=True)
+    data = BROWSER.read_bytes()
+    installed.write_bytes(data)
+    installed.chmod(0o700)
+    profile = home / ".local/share/Bowser"
+    updates = profile / "linux-updates"
+    updates.mkdir(mode=0o700, parents=True)
+    (profile / "settings.txt").write_text("spoiler_feed=off\n")
+    env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(profile.parent))
+    env.pop("BOWSER_DATA_DIR", None)
+    digest = hashlib.sha256(data).hexdigest()
+    staged = updates / ("bowser-" + digest)
+    staged.write_bytes(data)
+    staged.chmod(0o700)
+    # The same executable stands in for a new packaging revision. No network access.
+    version = subprocess.check_output([BROWSER, "--version"], text=True).split()[1]
+    pin = dict(repository="grantcharlie1000-tech/Bowser", version=version, revision=4294967295,
+               platform="linux-" + platform.machine(), bytes=len(data), sha256=digest)
+    (updates / "release.json").write_text(json.dumps(pin))
+
+    def check(expected, *args):
+        with start(*args, base + "/page.html", binary=installed, env=env) as proc:
+            window(proc, "Agent fixture")
+            actual = Path(f"/proc/{proc.pid}/exe").resolve()
+            assert actual == expected, (actual, expected)
+            key("ctrl+shift+w")
+
+    check(staged)
+    check(installed, "--dev")
+    check(installed, "--data-dir", root / "Custom")
+    staged.write_bytes(b"changed")
+    check(installed)
+    print("Update activation, excluded launches and corrupt file fallback passed", flush=True)
+
+
+def settings_test(root, base):
+    data = root / "Preferences"
+    data.mkdir()
+    settings = data / "settings.txt"
+    settings.write_text(f"homepage={base}/zoom\nstartup=homepage\ntab_layout=vertical-right\nsidebar_width=210\n")
+    with start("--data-dir", data) as proc:
+        wid = window(proc, "Width ")
+        width = int(xdo("getwindowname", wid).split()[1])
+        key("ctrl+t")
+        visit("bowser://settings/pagetools")
+        window(proc, "Settings")
+        key("ctrl+a", "0", "Return")
+        assert "default_zoom=0" not in settings.read_text()
+        key("ctrl+a", "1", "5", "0", "Return")
+        until(lambda: "default_zoom=150" in settings.read_text(), "saved default zoom")
+        key("ctrl+w")
+        window(proc, "Width ")
+        until(lambda: int(xdo("getwindowname", wid).split()[1]) < width * 0.75, "live zoom")
+        visit(base + "/page.html")
+        window(proc, "Agent fixture")
+        key("alt+Home")
+        window(proc, "Width ")
+        key("ctrl+shift+w")
+    with start("--data-dir", data) as proc:
+        wid = window(proc, "Width ")
+        assert int(xdo("getwindowname", wid).split()[1]) < width * 0.75
+        key("ctrl+shift+w")
+    print("Startup page, home shortcut, zoom validation, live changes and restart passed", flush=True)
+
+
 def desktop_test(root, base):
     data = root / "Profile with spaces"
     data.mkdir()
@@ -177,8 +272,25 @@ def desktop_test(root, base):
         window(proc, "Agent other")
         key("ctrl+w")
         window(proc, "Agent fixture")
+        visit(base + "/ocr")
+        window(proc, "Canvas ready")
+        key("ctrl+shift+o")
+        window(proc, "Extracted text")
+        key("Return")
+        window(proc, "Canvas ready")
+        key("ctrl+v")
+        window(proc, "Result ORANGE FOREST")
+        print("Local OCR and explicit copy passed", flush=True)
         visit(base + "/filter")
         window(proc, "Blocked script")
+        for enabled, title in (("false", "Loaded script"), ("true", "Blocked script")):
+            visit("bowser://settings/privacy")
+            window(proc, "Settings")
+            key("space")
+            until(lambda: f"blocker_enabled={enabled}" in (data / "settings.txt").read_text(), "blocking setting")
+            visit(base + "/filter")
+            window(proc, title)
+        print("Blocking preference and filter refresh passed", flush=True)
         visit(base + "/storage?normal")
         window(proc, "Empty storage")
         key("ctrl+shift+p")
@@ -244,5 +356,7 @@ if __name__ == "__main__":
         os.environ["XDG_DATA_HOME"] = str(Path(temp) / "xdg")
         url = f"http://127.0.0.1:{server.server_port}"
         agent_test(Path(temp), url)
+        update_test(Path(temp), url)
+        settings_test(Path(temp), url)
         desktop_test(Path(temp), url)
         server.shutdown()

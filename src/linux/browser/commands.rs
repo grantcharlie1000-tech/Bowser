@@ -21,6 +21,7 @@ const MENU: &[(&str, &str, &str)] = &[
     ("Downloads", "downloads", "Ctrl+J"),
     ("Notes", "notes", "Ctrl+Shift+N"),
     ("Find in page", "find", "Ctrl+F"),
+    ("Extract visible text", "ocr", "Ctrl+Shift+O"),
     ("Reader view", "reader", "Ctrl+Alt+R"),
     ("Open file", "open", "Ctrl+O"),
     ("Save web archive", "save", "Ctrl+S"),
@@ -113,6 +114,10 @@ impl Browser {
             #[weak(rename_to=w)]
             self,
             move |_| {
+                if !w.shared.settings.borrow().address.dropdown_while_typing {
+                    w.address.set_completion(None::<&gtk::EntryCompletion>);
+                    return;
+                }
                 let links = w.local_links();
                 if links.is_empty() {
                     w.address.set_completion(None::<&gtk::EntryCompletion>);

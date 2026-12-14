@@ -3,6 +3,7 @@ mod agent_host;
 mod browser;
 mod engine;
 mod model;
+pub(crate) mod updates;
 
 use crate::{agent, performance::LaunchOptions, profile};
 use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
@@ -58,6 +59,7 @@ pub fn prepare(options: &LaunchOptions) -> Result<(), String> {
 }
 
 pub fn run(options: LaunchOptions) -> Result<(), String> {
+    updates::activate(&options);
     gtk::init().map_err(|e| format!("Cannot open the GTK display. Start Bowser from a graphical session or use xvfb-run. {e}"))?;
     let root = profile::app_data_dir().ok_or("Cannot find the data directory")?;
     if options.agent {

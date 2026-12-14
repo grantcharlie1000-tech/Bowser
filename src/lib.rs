@@ -103,6 +103,7 @@ pub mod tabs;
 pub mod theme;
 pub mod theme_custom; // colours, accent mode, light/dark schedule, theme file (T8)
 pub mod toolbar_prefs; // the address, tab and panel bars' buttons and the feed settings (T13)
+mod update_version;
 #[cfg(windows)]
 pub mod updater;
 pub mod vertical_tabs;

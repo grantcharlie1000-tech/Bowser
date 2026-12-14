@@ -22,14 +22,17 @@ jobs:
       - name: Install GTK, WebKitGTK and desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool desktop-file-utils
+          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool desktop-file-utils curl tesseract-ocr tesseract-ocr-eng
           rustup default stable
       - name: Run Rust tests
         run: cargo test --locked --all-features
       - name: Build and stage the release
         run: |
           cargo build --release --locked
-          python3 tools/install-linux.py --prefix /usr --destdir "$RUNNER_TEMP/stage"
+          python3 tools/package-linux.py
+          (cd target/linux && sha256sum -c *.deb.sha256)
+          dpkg-deb --extract target/linux/*.deb "$RUNNER_TEMP/stage"
+          cmp target/release/bowser "$RUNNER_TEMP/stage/usr/bin/bowser"
           desktop-file-validate "$RUNNER_TEMP/stage/usr/share/applications/bowser.desktop"
       - name: Test the browser and agent with local pages
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"

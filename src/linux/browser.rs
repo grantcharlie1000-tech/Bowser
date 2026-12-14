@@ -32,7 +32,10 @@ use webkit6::{LoadEvent, NetworkSession, WebView, gio, glib, gtk, prelude::*};
 mod commands;
 mod dialogs;
 mod downloads;
+mod ocr;
 mod panels;
+mod preferences;
+mod update_ui;
 
 struct Shared {
     profile: Profile,
@@ -42,6 +45,9 @@ struct Shared {
     downloads: gtk::StringList,
     download_log: RefCell<crate::downloads::DownloadManager>,
     history_generation: Cell<u64>,
+    scanning: Cell<bool>,
+    channel: Option<super::updates::Channel>,
+    checking: Cell<bool>,
     active_downloads: RefCell<Vec<webkit6::Download>>,
     filters: RefCell<[Option<webkit6::UserContentFilter>; 2]>,
     windows: RefCell<Vec<Rc<Browser>>>,
@@ -75,6 +81,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         .application_id(format!("io.github.grantcharlie1000_tech.Bowser.p{digest}"))
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
+    let channel = super::updates::Channel::installed(&options);
     let mut args = vec![
         "bowser".to_owned(),
         if options.new_window { "new" } else { "open" }.to_owned(),
@@ -101,7 +108,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
             .collect::<Vec<_>>();
         let result = (|| -> Result<(), String> {
             if data.get().is_none() {
-                let shared = Shared::new(profile.clone())?;
+                let shared = Shared::new(profile.clone(), channel.clone())?;
                 let _ = data.set(shared);
             }
             let shared = data.get().unwrap();
@@ -159,7 +166,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
 }
 
 impl Shared {
-    fn new(profile: Profile) -> Result<Rc<Self>, String> {
+    fn new(profile: Profile, channel: Option<super::updates::Channel>) -> Result<Rc<Self>, String> {
         let lock = std::fs::File::open(profile.root()).map_err(|e| e.to_string())?;
         fs2::FileExt::try_lock_exclusive(&lock)
             .map_err(|_| "This profile is open in another session")?;
@@ -173,7 +180,14 @@ impl Shared {
         let settings = Settings::load(&profile.settings_file());
         history_retention::set_current(settings.history_retention);
         history_retention::start_session();
-        crate::spoiler_feed::start(profile.root(), false, false);
+        if !profile.is_guest() {
+            history_retention::after_visit(&profile.history_file())
+        }
+        crate::spoiler_feed::start(
+            profile.root(),
+            settings.spoiler.enabled && settings.spoiler.feed,
+            channel.is_some(),
+        );
         let network = engine::session((!profile.is_guest()).then_some(profile.root()))?;
         let filters = [
             crate::blocker::webkit::compile(profile.root(), &settings, false)?,
@@ -194,10 +208,15 @@ impl Shared {
             network,
             downloads: gtk::StringList::new(&[]),
             history_generation: Cell::new(0),
+            scanning: Cell::new(false),
+            channel,
+            checking: Cell::new(false),
             windows: RefCell::new(vec![]),
             _lock: lock,
         });
         shared.connect_downloads();
+        shared.schedule_updates();
+        shared.watch_theme();
         let css = gtk::CssProvider::new();
         css.load_from_data(include_str!("style.css"));
         gtk::style_context_add_provider_for_display(
@@ -279,6 +298,7 @@ struct Browser {
     back: gtk::Button,
     forward: gtk::Button,
     reload: gtk::Button,
+    home: gtk::Button,
     find: gtk::SearchEntry,
     status: gtk::Label,
     model: RefCell<Model>,
@@ -331,7 +351,11 @@ impl Browser {
         let tabs = gtk::Box::new(Horizontal, 4);
         tabs.add_css_class("tabs");
         let strip = gtk::ScrolledWindow::builder().child(&tabs).build();
-        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .hhomogeneous(false)
+            .build();
         let split = gtk::Paned::builder()
             .start_child(&stack)
             .hexpand(true)
@@ -364,6 +388,7 @@ impl Browser {
             back,
             forward,
             reload,
+            home: button("go-home-symbolic", "Home (Alt+Home)"),
             find,
             status,
             model: RefCell::new(model),
@@ -391,11 +416,13 @@ impl Browser {
         self.toolbar.append(&self.back);
         self.toolbar.append(&self.forward);
         self.toolbar.append(&self.reload);
+        self.toolbar.append(&self.home);
         self.toolbar.append(&self.address);
         for (control, key) in [
             (&self.back, "back"),
             (&self.forward, "forward"),
             (&self.reload, "reload"),
+            (&self.home, "home"),
         ] {
             let cb = self.callback(move |w| w.action(key));
             control.connect_clicked(move |_| cb());
@@ -489,8 +516,10 @@ impl Browser {
     }
 
     fn layout(&self) {
+        let settings = self.shared.settings.borrow();
+        self.home.set_visible(settings.show_home_button);
         let vertical = matches!(
-            self.shared.settings.borrow().tab_layout,
+            settings.tab_layout,
             settings::TabLayout::Vertical | settings::TabLayout::VerticalRight
         );
         let orientation = if vertical { Vertical } else { Horizontal };
@@ -502,6 +531,9 @@ impl Browser {
         });
         self.body
             .set_orientation(if vertical { Horizontal } else { Vertical });
+        // A tab button expands inside its row, but the strip must not share the page's space.
+        self.strip.set_hexpand(!vertical);
+        self.strip.set_vexpand(vertical);
         self.strip.set_policy(
             if vertical {
                 gtk::PolicyType::Never
@@ -514,12 +546,25 @@ impl Browser {
                 gtk::PolicyType::Never
             },
         );
-        self.strip
-            .set_min_content_width(if vertical { 210 } else { -1 });
+        self.strip.set_min_content_width(if vertical {
+            i32::from(settings.sidebar_width)
+        } else {
+            -1
+        });
         self.strip
             .set_min_content_height(if vertical { -1 } else { 46 });
         if self.strip.parent().is_none() {
             self.body.prepend(&self.strip)
+        }
+        if matches!(
+            settings.tab_layout,
+            settings::TabLayout::VerticalRight | settings::TabLayout::TabsBottom
+        ) {
+            self.body
+                .reorder_child_after(&self.strip, Some(&self.split));
+        } else {
+            self.body
+                .reorder_child_after(&self.strip, None::<&gtk::Widget>);
         }
     }
 
@@ -763,6 +808,15 @@ impl Browser {
             profile::dev_title_suffix()
         )));
         let view = self.view();
+        self.address
+            .set_progress_fraction(if self.shared.settings.borrow().show_load_progress {
+                view.as_ref()
+                    .filter(|v| v.is_loading())
+                    .map(|v| v.estimated_load_progress())
+                    .unwrap_or_default()
+            } else {
+                0.0
+            });
         self.back
             .set_sensitive(view.as_ref().is_some_and(|v| v.can_go_back()));
         self.forward
@@ -809,10 +863,22 @@ impl Browser {
         );
         match navigation::resolve_input(&input, &provider) {
             Ok(navigation::NavigationTarget::Empty) => {}
-            Ok(
-                navigation::NavigationTarget::Web(url)
-                | navigation::NavigationTarget::Search { url, .. },
-            ) => self.navigate(url),
+            Ok(navigation::NavigationTarget::Web(mut url)) => {
+                if url.scheme() == "http" && self.shared.settings.borrow().address.always_https {
+                    let _ = url.set_scheme("https");
+                }
+                self.navigate(url)
+            }
+            Ok(navigation::NavigationTarget::Search { url, .. }) => {
+                if !self.shared.settings.borrow().address.search_in_address {
+                    self.message("Search is off. Enter a website address.");
+                    return;
+                }
+                if self.shared.settings.borrow().address.search_new_tab && !self.url().is_empty() {
+                    self.new_tab(self.private(self.active()))
+                }
+                self.navigate(url)
+            }
             Err(error) => self.message(&error.to_string()),
         }
     }
@@ -933,6 +999,7 @@ impl Browser {
             .hexpand(true)
             .vexpand(true)
             .build();
+        self.apply_page_preferences(id, &view);
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_enable_developer_extras(true);
             settings.set_enable_fullscreen(true);
@@ -1004,6 +1071,9 @@ impl Browser {
                                         .filter(|t| t.url.as_deref() == Some(&uri))
                                         .map(|t| t.title.clone())
                                         .unwrap_or_default();
+                                    history_retention::after_visit(
+                                        &w.shared.profile.history_file(),
+                                    );
                                     if let Err(e) = productivity::add_history_entry(
                                         &w.shared.profile.history_file(),
                                         &url,
@@ -1030,6 +1100,19 @@ impl Browser {
             move |v| {
                 if !v.is_loading() {
                     w.page_changed(id, v)
+                }
+            }
+        ));
+        view.connect_estimated_load_progress_notify(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |view| {
+                if w.active() == id
+                    && w.shared.settings.borrow().show_load_progress
+                    && view.is_loading()
+                {
+                    w.address
+                        .set_progress_fraction(view.estimated_load_progress());
                 }
             }
         ));
@@ -1251,7 +1334,16 @@ impl Browser {
             }
             "bookmarks" | "notes" | "workspaces" | "sessions" => self.library(key),
             "address" => self.focus_address(),
+            "home" => {
+                let url = self.shared.settings.borrow().start.home_target();
+                if let Some(url) = url {
+                    self.navigate(url);
+                } else {
+                    self.new_tab(self.private(id));
+                }
+            }
             "commands" => self.commands(),
+            "ocr" => self.extract_text(),
             "open" | "save" => self.file_dialog(key == "save"),
             "copy" => self.window.clipboard().set_text(&self.url()),
             "in" => self.zoom(ZoomStep::In),
@@ -1339,6 +1431,7 @@ impl Browser {
             K::F5 if ctrl => "refresh",
             K::F5 => "reload",
             K::Escape => "escape",
+            K::Home if alt => "home",
             K::Left if alt => "back",
             K::Right if alt => "forward",
             K::F4 if alt => {
@@ -1359,6 +1452,7 @@ impl Browser {
             K::w | K::F4 => "close",
             K::p if shift => "private",
             K::p => "print",
+            K::o if shift => "ocr",
             K::o => "open",
             K::s => "save",
             K::r if shift => "refresh",
@@ -1372,7 +1466,7 @@ impl Browser {
             K::k if shift => "commands",
             K::k => "address",
             K::backslash | K::bar if shift => "split",
-            K::c if shift => "copy",
+            K::c if shift && self.shared.settings.borrow().ctrl_shift_c_copy_link => "copy",
             K::equal | K::plus | K::KP_Add => "in",
             K::minus | K::KP_Subtract => "out",
             K::_0 => "reset",

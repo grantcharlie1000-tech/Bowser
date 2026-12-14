@@ -345,7 +345,7 @@ fn parse_wallpaper(value: &str) -> Option<String> {
     WALLPAPERS.contains(&value.as_str()).then_some(value)
 }
 
-fn parse_pages(value: &str) -> Option<Vec<String>> {
+pub(crate) fn parse_pages(value: &str) -> Option<Vec<String>> {
     let mut pages = Vec::new();
     for part in value.split_whitespace() {
         if pages.len() == MAX_STARTUP_PAGES {
