@@ -21,6 +21,61 @@ impl Browser {
         pop.popup();
     }
 
+    pub(super) fn title_clicks(self: &Rc<Self>) {
+        for target in [
+            self.header.upcast_ref::<gtk::Widget>(),
+            self.tab_host.upcast_ref(),
+        ] {
+            let click = gtk::GestureClick::builder()
+                .button(3)
+                .propagation_phase(gtk::PropagationPhase::Capture)
+                .build();
+            click.connect_pressed(glib::clone!(
+                #[weak(rename_to=w)]
+                self,
+                move |gesture, _, _, _| {
+                    if !w.shared.settings.borrow().shift_right_click_context
+                        || !gesture
+                            .current_event_state()
+                            .contains(gdk::ModifierType::SHIFT_MASK)
+                    {
+                        return;
+                    }
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                    if let Some(event) = gesture.current_event()
+                        && let Some(surface) = w.window.surface().and_downcast::<gdk::Toplevel>()
+                        && surface.show_window_menu(event)
+                    {
+                        return;
+                    }
+                    w.window_menu();
+                }
+            ));
+            target.add_controller(click);
+        }
+    }
+
+    fn window_menu(self: &Rc<Self>) {
+        let zoom = if self.window.is_maximized() {
+            menu::item("restore", "Restore", "caption-restore")
+        } else {
+            menu::item("maximize", "Maximise", "caption-maximize")
+        };
+        let items = vec![
+            menu::item("minimize", "Minimise", "caption-minimize"),
+            zoom,
+            menu::separator(),
+            menu::item("close-window", "Close window", "caption-close").hint("Alt+F4"),
+        ];
+        self.menu_list("window", items, |w, id| match id {
+            "restore" => w.window.unmaximize(),
+            "maximize" => w.window.maximize(),
+            "minimize" => w.window.minimize(),
+            "close-window" => w.window.close(),
+            _ => {}
+        })
+    }
+
     pub(super) fn control_action(self: &Rc<Self>, kind: ChromeView, cmd: Command) {
         let Some(c) = self.controls.get() else { return };
         if matches!(
@@ -129,6 +184,7 @@ impl Browser {
                 self.extensions_button()
             }
             Command::DownloadsToggle { .. } => self.action("downloads"),
+            Command::Caption(CaptionAction::SystemMenu) => self.window_menu(),
             Command::Caption(CaptionAction::ToggleMaximize) => {
                 if self.window.is_maximized() {
                     self.window.unmaximize()

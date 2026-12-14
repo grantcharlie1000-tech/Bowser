@@ -262,6 +262,24 @@ impl Model {
         self.closed.pop()
     }
 
+    pub fn cycle(&self, back: bool, mru: bool) -> Option<TabId> {
+        let tabs = self.visible();
+        let active = self.tabs.active();
+        if mru
+            && let Some(other) = self
+                .recent
+                .iter()
+                .rev()
+                .copied()
+                .find(|t| *t != active && tabs.contains(t))
+        {
+            return Some(other);
+        }
+        let i = tabs.iter().position(|&t| t == active)?;
+        let next = if back { i + tabs.len() - 1 } else { i + 1 };
+        Some(tabs[next % tabs.len()])
+    }
+
     pub fn visible(&self) -> Vec<TabId> {
         self.tabs
             .iter()
@@ -342,6 +360,22 @@ mod tests {
         m.close(b);
         assert!(m.reopen().is_none());
         assert_eq!(m.tabs.active(), a);
+    }
+
+    #[test]
+    fn cycle_prefers_the_last_visible_tab_when_requested() {
+        let mut m = Model::restore(&Session::empty(), None);
+        let first = m.tabs.active();
+        let second = m.add(false, false);
+        let third = m.add(false, false);
+        m.select(first);
+        assert_eq!(m.cycle(false, true), Some(third));
+        assert_eq!(m.cycle(false, false), Some(second));
+        m.select(third);
+        assert_eq!(m.cycle(true, true), Some(first));
+        assert_eq!(m.cycle(true, false), Some(second));
+        let other = m.new_space("More").unwrap();
+        assert_eq!(m.cycle(true, true), Some(other));
     }
 
     #[test]

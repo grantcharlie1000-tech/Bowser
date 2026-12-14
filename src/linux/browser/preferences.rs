@@ -276,6 +276,7 @@ impl Browser {
             }
             w.pages.start.take();
             w.hide_hover();
+            w.link_hint.set_visible(false);
             if !w.shared.settings.borrow().tab_preview_images {
                 w.hover.clear_images();
             }

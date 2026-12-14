@@ -216,6 +216,7 @@ export interface HoverHideMsg { readonly t: 'hoverhide' }
 export interface StateMsg {
   readonly t: 'state';
   readonly scale: number;
+  readonly centred?: boolean;
   readonly pillx?: number;
   readonly pillw?: number;
   readonly menux?: number;
@@ -1286,7 +1287,7 @@ export function parseInbound(data: unknown): Inbound | null {
       return { t: 'snap', p: raw.p, d: raw.d as SnapshotMsg['d'] };
     }
     case 'state': {
-      if (!hasOnlyKeys(raw, ['t', 'scale', 'pillx', 'pillw', 'menux', 'solid', 'dark', 'back', 'forward', 'loading', 'split', 'bookmarked', 'progress', 'security', 'label', 'showProgress', 'permblocked', 'zoom', 'showZoom', 'private', 'reader', 'translate', 'fontScale', 'uiFont', 'density', 'compactMenus', 'look', 'items', 'tools', 'extra', 'feeds', 'theme'])) return null;
+      if (!hasOnlyKeys(raw, ['t', 'scale', 'centred', 'pillx', 'pillw', 'menux', 'solid', 'dark', 'back', 'forward', 'loading', 'split', 'bookmarked', 'progress', 'security', 'label', 'showProgress', 'permblocked', 'zoom', 'showZoom', 'private', 'reader', 'translate', 'fontScale', 'uiFont', 'density', 'compactMenus', 'look', 'items', 'tools', 'extra', 'feeds', 'theme'])) return null;
       // --- toolbars and feeds (thread T13) --- the four come together or not at all.
       const barKeys = ['items', 'tools', 'extra', 'feeds'] as const;
       const barCount = barKeys.filter((key) => key in raw).length;
@@ -1307,6 +1308,7 @@ export function parseInbound(data: unknown): Inbound | null {
       if ('look' in raw && parseLook(raw.look) === null) return null; // --- window and panels (thread T9) ---
       const { scale, solid, dark, back, forward, loading, progress, security, label } = raw;
       if (typeof scale !== 'number' || !Number.isFinite(scale)) return null;
+      if ('centred' in raw && !isBool(raw.centred)) return null;
       const placementKeys = ['pillx', 'pillw', 'menux'] as const;
       const placementCount = placementKeys.filter((key) => key in raw).length;
       if (placementCount !== 0 && placementCount !== placementKeys.length) return null;
@@ -1319,6 +1321,7 @@ export function parseInbound(data: unknown): Inbound | null {
       return {
         t: 'state',
         scale,
+        ...(isBool(raw.centred) ? { centred: raw.centred } : {}),
         ...(placementCount === 3 ? { pillx: raw.pillx as number, pillw: raw.pillw as number, menux: raw.menux as number } : {}),
         solid,
         dark,

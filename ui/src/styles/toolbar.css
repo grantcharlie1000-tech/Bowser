@@ -242,6 +242,10 @@ html[data-scheme="dark"] #app {
 }
 
 /* Rust places the pill and the menu button to line up with the native layout (state pillx/pillw/menux). */
+#app.align-start:not(.placed) .pill {
+  margin-inline-start: 0;
+}
+
 #app.placed .pill {
   position: absolute;
   left: var(--pill-x);

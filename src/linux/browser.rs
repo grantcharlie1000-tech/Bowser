@@ -434,6 +434,7 @@ struct Browser {
     home: gtk::Button,
     find: gtk::SearchEntry,
     status: gtk::Label,
+    link_hint: gtk::Label,
     model: RefCell<Model>,
     views: RefCell<HashMap<TabId, WebView>>,
     labels: RefCell<HashMap<TabId, gtk::Label>>,
@@ -510,6 +511,17 @@ impl Browser {
             .hexpand(true)
             .vexpand(true)
             .build();
+        let link_hint = gtk::Label::builder()
+            .visible(false)
+            .can_target(false)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::End)
+            .max_width_chars(100)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .single_line_mode(true)
+            .build();
+        link_hint.add_css_class("bowser-link-hint");
+        viewport.add_overlay(&link_hint);
         let status = gtk::Label::builder().visible(false).wrap(true).build();
         status.add_css_class("bowser-status");
         let find = gtk::SearchEntry::builder()
@@ -576,6 +588,7 @@ impl Browser {
             home: button("go-home-symbolic", "Home (Alt+Home)"),
             find,
             status,
+            link_hint,
             model: RefCell::new(model),
             views: RefCell::default(),
             labels: RefCell::default(),
@@ -1175,6 +1188,7 @@ impl Browser {
     }
 
     fn show_active(self: &Rc<Self>) {
+        self.link_hint.set_visible(false);
         let id = self.active();
         if self.chrome.page.get().is_some_and(|owner| owner != id) {
             self.fullscreen(false);

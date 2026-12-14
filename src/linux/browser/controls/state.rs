@@ -145,10 +145,14 @@ impl Browser {
                 {
                     old.clone()
                 } else {
-                    wire::set_text_full_json(&url, &url, false)
+                    self.address_message(&url, false)
                 };
+                let movable = !s.tab_bar_visible
+                    || s.tab_layout == settings::TabLayout::TabsBottom
+                    || (s.tab_layout == settings::TabLayout::ToolbarTop
+                        && s.address_bar_position == crate::layout_prefs::BarPosition::Top);
                 vec![
-                    state.flex_json(),
+                    state.flex_json(!movable || s.centred_address_bar),
                     text,
                     address_page::addr_json(&s.address, &host),
                     address_page::sfield_json(&s.address, &engines, selected),

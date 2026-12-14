@@ -1766,18 +1766,21 @@ impl ViewState {
 
     /// Serialises a `state` message. Output is one JSON object.
     pub fn to_json(&self) -> String {
-        self.state_json(true)
+        self.state_json(true, true)
     }
 
     /// A host without fixed native control positions uses the toolbar's flex layout.
-    pub fn flex_json(&self) -> String {
-        self.state_json(false)
+    pub fn flex_json(&self, centred: bool) -> String {
+        self.state_json(false, centred)
     }
 
-    fn state_json(&self, placed: bool) -> String {
+    fn state_json(&self, placed: bool, centred: bool) -> String {
         let mut out = String::with_capacity(256);
         out.push_str("{\"t\":\"state\",\"scale\":");
         out.push_str(&format_scale(self.scale));
+        if !centred {
+            out.push_str(r#","centred":false"#);
+        }
         if placed {
             out.push_str(&format!(",\"pillx\":{},\"pillw\":{},\"menux\":{}", self.pillx.max(0), self.pillw.max(0), self.menux.max(0)));
         }

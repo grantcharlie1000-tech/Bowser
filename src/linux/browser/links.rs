@@ -72,6 +72,32 @@ impl Browser {
 
     pub(super) fn link_policy(self: &Rc<Self>, id: TabId, view: &WebView) {
         self.website_menu(id, view);
+        view.connect_mouse_target_changed(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |v, hit, _| {
+                if !w.in_sight(id) || w.views.borrow().get(&id) != Some(v) {
+                    return;
+                }
+                if w.shared.settings.borrow().status_bar == crate::layout_prefs::StatusBar::Overlay
+                    && let Some(uri) = hit.link_uri()
+                    && !uri.is_empty()
+                {
+                    w.link_hint
+                        .set_label(&uri.chars().take(2048).collect::<String>());
+                    w.link_hint.set_visible(true);
+                } else {
+                    w.link_hint.set_visible(false);
+                }
+            }
+        ));
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_leave(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |_| w.link_hint.set_visible(false)
+        ));
+        view.add_controller(motion);
         view.connect_decide_policy(glib::clone!(
             #[weak(rename_to=w)]
             self,

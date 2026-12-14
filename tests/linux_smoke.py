@@ -465,6 +465,29 @@ def extension_test(root, base):
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
 
 
+def cycling_test(root, base):
+    for mru in [True, False]:
+        data = root / f"Cycle-{mru}"
+        data.mkdir()
+        (data / "settings.txt").write_text(f"ctrl_tab_mru={str(mru).lower()}\n")
+        with start("--data-dir", data, base + "/tile1") as proc:
+            window(proc, "Panel 1")
+            for n in (2, 3):
+                key("ctrl+t")
+                visit(base + f"/tile{n}")
+                window(proc, f"Panel {n}")
+            key("ctrl+1")
+            window(proc, "Panel 1")
+            key("ctrl+Tab")
+            window(proc, "Panel 3" if mru else "Panel 2")
+            key("ctrl+Tab")
+            window(proc, "Panel 1" if mru else "Panel 3")
+            key("ctrl+shift+Tab")
+            window(proc, "Panel 3" if mru else "Panel 2")
+            key("ctrl+w", "ctrl+w", "ctrl+shift+w")
+    print("Recent and sequential tab switching passed", flush=True)
+
+
 def context_test(root, base):
     data = root / "Page menu"
     data.mkdir()
@@ -967,6 +990,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            cycling_test(Path(temp), url)
             context_test(Path(temp), url)
             language_test(Path(temp), url)
             extension_test(Path(temp), url)

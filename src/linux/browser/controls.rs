@@ -134,6 +134,7 @@ impl Browser {
         let Some(context) = &self.shared.ui else {
             return;
         };
+        self.title_clicks();
         self.address_host.set_height_request(36);
         let add = button("list-add-symbolic", "New tab (Ctrl+T)");
         add.set_halign(gtk::Align::End);
@@ -367,15 +368,29 @@ impl Browser {
         }
     }
 
+    fn address_message(&self, url: &str, select: bool) -> String {
+        let s = self.shared.settings.borrow();
+        if !s.address.show_full
+            && let Some(url) = engine::web_url(url)
+        {
+            let full = crate::omnibox::display_form(&url);
+            let shown = if s.minimal_url {
+                crate::omnibox::minimal_display_form(&url)
+            } else {
+                full.clone()
+            };
+            wire::set_text_full_json(&shown, &full, select)
+        } else {
+            wire::set_text_full_json(url, url, select)
+        }
+    }
+
     fn show_address(&self, select: bool) {
         if let Some(c) = self.controls.get()
             && c.live()
         {
             let url = self.url();
-            ui::send(
-                &c.toolbar.view,
-                &[wire::set_text_full_json(&url, &url, select)],
-            );
+            ui::send(&c.toolbar.view, &[self.address_message(&url, select)]);
         }
     }
 
@@ -395,10 +410,7 @@ impl Browser {
         let url = self.url();
         ui::send(
             &c.toolbar.view,
-            &[
-                wire::set_text_full_json(&url, &url, true),
-                wire::focus_json(true),
-            ],
+            &[self.address_message(&url, true), wire::focus_json(true)],
         );
         true
     }

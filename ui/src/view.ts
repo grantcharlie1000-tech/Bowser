@@ -639,6 +639,7 @@ export function siteIconFor(security: Security, address: string): IconName {
 export function applyState(view: View, state: StateMsg): void {
   const root = document.getElementById('app');
   if (root) {
+    root.classList.toggle('align-start', state.centred === false);
     if (state.pillx !== undefined && state.pillw !== undefined && state.menux !== undefined) {
       root.classList.add('placed');
       root.style.setProperty('--pill-x', `${state.pillx}px`);

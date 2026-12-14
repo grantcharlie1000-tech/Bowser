@@ -311,18 +311,20 @@ impl Browser {
             }
             return;
         }
-        if id.starts_with("select-") || matches!(id, "next-tab" | "prev-tab") {
+        if matches!(id, "next-tab" | "prev-tab") {
+            let mru = self.shared.settings.borrow().ctrl_tab_mru;
+            let target = self.model.borrow().cycle(id == "prev-tab", mru);
+            if let Some(tab) = target {
+                self.select(tab)
+            }
+            return;
+        }
+        if id.starts_with("select-") {
             let tabs = self.model.borrow().visible();
             if tabs.is_empty() {
                 return;
             }
-            let active = tabs
-                .iter()
-                .position(|&t| t == self.active())
-                .unwrap_or_default();
             let target = match id {
-                "next-tab" => (active + 1) % tabs.len(),
-                "prev-tab" => (active + tabs.len() - 1) % tabs.len(),
                 "select-last-tab" => tabs.len() - 1,
                 _ => match id
                     .strip_prefix("select-tab-")
