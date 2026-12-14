@@ -77,6 +77,7 @@ impl Shared {
         for w in self.windows.borrow().iter() {
             for (&id, v) in w.views.borrow().iter() {
                 if let Some(m) = v.user_content_manager() {
+                    self.configure_content(&m, w.private(id));
                     self.configure_site(&m, w.private(id), &v.uri().unwrap_or_default());
                 }
             }
@@ -168,7 +169,10 @@ impl Browser {
             out.string("security", security);
             out.string("tracking", s.tracking_prevention.key());
             out.string("trackingSetting", s.tracking_prevention.key());
-            out.bool("efficiencyActive", false);
+            out.bool(
+                "efficiencyActive",
+                self.efficiency_active(s.efficiency_mode),
+            );
             out.null("smartScreen");
             out.bool("blockerSetting", s.blocker_enabled);
             out.bool("sleeping", s.sleep_enabled);

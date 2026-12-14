@@ -1,4 +1,6 @@
 //! Compile Bowser's supported rules into WebKit content blockers, before the first load.
+pub mod scripts;
+
 use super::{Blocker, BlockerState, Level, Rule};
 use serde_json::{Value, json};
 use std::path::Path;

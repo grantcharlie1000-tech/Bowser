@@ -1743,6 +1743,12 @@ impl Browser {
 impl Shared {
     fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
         content.remove_all_scripts();
+        crate::blocker::webkit::scripts::install(
+            content,
+            &self.blocker.borrow(),
+            private,
+            self.settings.borrow().block_youtube_video_ads,
+        );
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
         if !private && !self.profile.is_guest() {
             self.extensions.scripts(content);
