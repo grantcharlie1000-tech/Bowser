@@ -1,13 +1,20 @@
-use crate::engine::TrackingPreventionLevel;
+use std::io;
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::{
     cell::{Cell, RefCell},
     fs::File,
-    io::{self, Write},
-    path::{Path, PathBuf},
+    io::Write,
     rc::Rc,
     time::Instant,
 };
 use url::Url;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrackingPreventionLevel {
+    Balanced,
+    Strict,
+}
 
 /// Most `--open-url` addresses one launch takes (--- tab stacks (T10) ---: a stack moved to a new
 /// window; the split view tiles at most four, a stack may hold more).
@@ -86,11 +93,11 @@ impl LaunchOptions {
         args: impl IntoIterator<Item = String>,
         fixtures: &Path,
     ) -> Result<Self, String> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let local_app_data = crate::profile::real_app_data_dir().and_then(|root| root.parent().map(Path::to_path_buf));
         Self::parse_from_with_production_profile(args, fixtures, local_app_data.as_deref())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     fn parse_from_with_local_app_data(
         args: impl IntoIterator<Item = String>,
         fixtures: &Path,
@@ -316,7 +323,7 @@ impl LaunchOptions {
             // The address stays on this launch. When the profile is already open, `decide_launch`
             // hands it to that window; this flag is only the explicit New Window command.
             // A link or file launch never keeps its profile on another machine (SEC-2).
-            if explicit_data_dir.as_deref().is_some_and(|dir| !on_local_drive(dir)) {
+            if cfg!(windows) && explicit_data_dir.as_deref().is_some_and(|dir| !on_local_drive(dir)) {
                 return Err("A launch that opens an address needs a data directory on a local drive".into());
             }
         }
@@ -468,6 +475,10 @@ fn push_initial_url(options: &mut LaunchOptions, url: Url) -> Result<(), String>
     {
         return Err("The initial address must be an HTTP(S) or file URL without credentials".into());
     }
+    #[cfg(target_os = "linux")]
+    if url.scheme() == "file" && url.to_file_path().is_err() {
+        return Err("The file must be on this computer".into());
+    }
     if options.open_url.is_none() {
         options.open_url = Some(url);
     } else if options.more_urls.len() + 1 < MAX_OPEN_URLS {
@@ -536,6 +547,9 @@ pub fn takes_value(flag: &str) -> bool {
 fn profile_contains(real: &Path, dir: &Path) -> Result<bool, String> {
     let requested = canonicalize_for_comparison(dir)?;
     let real = canonicalize_for_comparison(real)?;
+    if cfg!(target_os = "linux") {
+        return Ok(requested.starts_with(real));
+    }
     let key = |path: &Path| {
         let mut key = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
         while key.ends_with('\\') {
@@ -686,18 +700,21 @@ fn ensure_benchmark_profile(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot mark isolated benchmark profile: {e}"))
 }
 
+#[cfg(windows)]
 fn valid_focus_view(view: &str) -> bool {
     matches!(view,"content"|"toolbar"|"tabs"|"rail"|"panel"|"popup"|"dialog"|"dialog_notes"|"dialog_privacy"|"dialog_rename"|"dialog_address"|"bookmark_bar"|"dialog_sessions"|"dialog_feeds"|"dialog_toolbar"|"hover"|"split"|"settings"|"history"|"downloads")
 }
 /// Explicit opt-in only. Holds no App, controller or host reference, so passive callbacks cannot
 /// introduce a controller/host reference cycle or borrow application state.
 #[derive(Clone)]
+#[cfg(windows)]
 pub struct FocusTrace {
     log: Rc<PerfLog>,
     view: &'static str,
     tab: u64,
     controller: u64,
 }
+#[cfg(windows)]
 impl FocusTrace {
     pub fn new(log: Rc<PerfLog>,view: &'static str,tab: u64) -> Self {
         let controller=if log.enabled() {
@@ -722,7 +739,9 @@ impl FocusTrace {
 /// Buffered numeric WebApps lifecycle observation. No App/host/controller references or queries.
 /// Rows use tab_id=app numeric ID, navigation_id=request ID, count=environment ID; never URLs.
 #[derive(Clone)]
+#[cfg(windows)]
 pub struct WebAppTrace { log: std::rc::Weak<PerfLog>, environment: u64, request: u64, app: u64 }
+#[cfg(windows)]
 impl WebAppTrace {
     pub fn environment(log: Rc<PerfLog>) -> Option<Self> {
         if !log.enabled() {return None;}
@@ -749,17 +768,20 @@ impl WebAppTrace {
     }
 }
 
+#[cfg(windows)]
 pub struct PerfLog {
     active: Option<ActiveLog>,
     focus_sequence: Cell<u64>,
     sidebar_sequence: Cell<u64>,
 }
+#[cfg(windows)]
 struct ActiveLog {
     start: Instant,
     path: PathBuf,
     output: RefCell<Vec<u8>>,
     failure: RefCell<Option<String>>,
 }
+#[cfg(windows)]
 impl PerfLog {
     pub fn new(path: Option<&Path>) -> io::Result<Self> {
         let active = if let Some(path) = path {
@@ -886,6 +908,7 @@ impl PerfLog {
     }
 }
 
+#[cfg(windows)]
 impl Drop for PerfLog {
     fn drop(&mut self) {
         let Some(active) = &mut self.active else {
@@ -903,7 +926,33 @@ impl Drop for PerfLog {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_links_and_file_names_do_not_enable_launch_flags() {
+        let parse = |args: &[&str]| LaunchOptions::parse_from_with_production_profile(
+            args.iter().map(|s| s.to_string()), Path::new("/"), Some(Path::new("/home/me/.local/share"))
+        );
+        let options = parse(&["--data-dir", "/tmp/a b", "/tmp/index 1.html", "https://example.org"]).unwrap();
+        assert_eq!(options.open_url.unwrap().as_str(), "file:///tmp/index%201.html");
+        assert_eq!(options.more_urls.len(), 1);
+        assert!(parse(&["https://example.org", "--agent"]).is_err());
+        assert!(parse(&["file://example.org/index.html"]).is_err());
+        assert!(parse(&["--dev", "--data-dir", "/home/me/.local/share/Bowser/Profiles/one"]).is_err());
+    }
+
+    #[test]
+    fn profile_comparisons_respect_case_and_component_boundaries() {
+        let root = Path::new("/tmp/Bowser");
+        assert!(profile_contains(root, Path::new("/tmp/Bowser/Profiles")).unwrap());
+        assert!(!profile_contains(root, Path::new("/tmp/bowser")).unwrap());
+        assert!(!profile_contains(root, Path::new("/tmp/Bowser-Dev")).unwrap());
+    }
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     fn args(values: &[&str]) -> Vec<String> {

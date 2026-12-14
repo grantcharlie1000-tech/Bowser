@@ -1173,7 +1173,7 @@ thread_local! {
     /// History file writes made by the current thread (a test seam: reads must not write).
     static HISTORY_WRITES_ON_THIS_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
-fn civil_from_days(days: i64) -> String {
+pub(crate) fn civil_from_days(days: i64) -> String {
     let z = days + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = z - era * 146097;

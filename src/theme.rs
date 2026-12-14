@@ -726,12 +726,15 @@ pub fn with_accent(palette: &Palette, accent: Option<Rgba>) -> Palette {
     palette
 }
 
+#[cfg(windows)]
 const DWM_KEY: &str = r"Software\Microsoft\Windows\DWM";
+#[cfg(windows)]
 const COLORIZATION_COLOR: &str = "ColorizationColor";
 
 /// Windows' own accent colour (`theme=system`), from the DWM colorization value (`0xAARRGGBB`,
 /// read as opaque since the setting never wants a translucent accent). `None` when it cannot be
 /// read.
+#[cfg(windows)]
 pub fn system_accent_colour() -> Option<Rgba> {
     let value = registry_dword(DWM_KEY, COLORIZATION_COLOR)?;
     Some(Rgba { r: (value >> 16) as u8, g: (value >> 8) as u8, b: value as u8, a: 0xFF })
@@ -761,10 +764,13 @@ pub fn glass_tint_abgr(palette: &Palette) -> u32 {
         | u32::from(window.r)
 }
 
+#[cfg(windows)]
 const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+#[cfg(windows)]
 const APPS_USE_LIGHT_THEME: &str = "AppsUseLightTheme";
 
 /// Reads the app-mode preference. Call on startup and when the system colour set changes.
+#[cfg(windows)]
 pub fn system_appearance() -> Appearance {
     appearance_from_registry_value(registry_dword(PERSONALIZE_KEY, APPS_USE_LIGHT_THEME))
 }
@@ -778,6 +784,7 @@ pub fn appearance_from_registry_value(value: Option<u32>) -> Appearance {
 }
 
 // Win32 registry access, declared directly as in `win32::glass` so no `windows` feature flag is needed.
+#[cfg(windows)]
 fn registry_dword(path: &str, name: &str) -> Option<u32> {
     const HKEY_CURRENT_USER: isize = -2147483647;
     const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
@@ -799,6 +806,7 @@ fn registry_dword(path: &str, name: &str) -> Option<u32> {
     (status == 0 && size == std::mem::size_of::<u32>() as u32).then_some(data)
 }
 
+#[cfg(windows)]
 #[link(name = "advapi32")]
 unsafe extern "system" {
     fn RegGetValueW(

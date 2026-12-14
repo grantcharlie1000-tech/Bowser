@@ -13,7 +13,6 @@ use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
     io,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
@@ -44,6 +43,7 @@ const IMPORT_OFFER_FILE_NAME: &str = "import-offer.txt";
 const GUEST_DIR_NAME: &str = "Guest";
 const LOCK_FILE_NAME: &str = "running.lock";
 const TRASH_PREFIX: &str = ".trash-";
+#[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 /// Windows device names. Names are ASCII alphanumerics, `_` and `-` only, so these exact
@@ -279,6 +279,10 @@ impl Profile {
     /// A named profile under `<app_data>\Profiles\<name>`. Validates the name; does not create it.
     pub fn named(app_data: &Path, name: &str) -> Result<Self, ProfileError> {
         validate_name(name)?;
+        #[cfg(target_os = "linux")]
+        let existing = list(app_data).into_iter().find(|id| id.eq_ignore_ascii_case(name));
+        #[cfg(target_os = "linux")]
+        let name = existing.as_deref().unwrap_or(name);
         Ok(Self {
             name: Some(name.to_owned()),
             root: profiles_dir(app_data).join(name),
@@ -320,12 +324,7 @@ impl Profile {
         if !self.is_guest() {
             return Err(ProfileError::Io);
         }
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .share_mode(0)
-            .open(self.root.join(LOCK_FILE_NAME))
+        crate::session::open_marker(OpenOptions::new().write(true).create(true).truncate(false), &self.root.join(LOCK_FILE_NAME))
             .map_err(|_| ProfileError::Io)
     }
 
@@ -503,6 +502,7 @@ impl Profile {
     }
 
     /// Saved addresses and payment cards for form autofill, DPAPI-protected like the passwords.
+    #[cfg(windows)]
     pub fn autofill_file(&self) -> PathBuf {
         self.root.join(crate::autofill::FILE_NAME)
     }
@@ -787,8 +787,16 @@ pub fn dev_title_suffix() -> &'static str {
     }
 }
 
-/// `%LOCALAPPDATA%\Bowser`, ignoring any override. Only for comparisons; never write here from
-/// code that can run in a benchmark or test instance.
+/// The regular data directory, ignoring any override. XDG paths must be absolute.
+#[cfg(target_os = "linux")]
+pub fn real_app_data_dir() -> Option<PathBuf> {
+    let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    absolute("XDG_DATA_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+        .map(|dir| dir.join(APP_DIR_NAME))
+}
+
+#[cfg(windows)]
 pub fn real_app_data_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -1232,9 +1240,11 @@ fn create_profile_dir(root: &Path) -> Result<(), ProfileError> {
 fn is_plain_dir(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
-            meta.is_dir()
-                && !meta.file_type().is_symlink()
-                && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            #[cfg(windows)]
+            if std::os::windows::fs::MetadataExt::file_attributes(&meta) & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return false;
+            }
+            meta.is_dir() && !meta.file_type().is_symlink()
         }
         Err(_) => false,
     }
@@ -1247,11 +1257,7 @@ fn is_locked_by_running_session(profile_root: &Path) -> bool {
     if !lock.exists() {
         return false;
     }
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .open(&lock)
+    crate::session::open_marker(OpenOptions::new().read(true).write(true), &lock)
         .is_err()
 }
 
@@ -1529,11 +1535,7 @@ mod tests {
         let running = Profile::default_in(&app);
         let held = create_named(&app, "Held").unwrap();
         let lock = held.root().join(LOCK_FILE_NAME);
-        let _guard = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .share_mode(0)
-            .open(&lock)
+        let _guard = crate::session::open_marker(OpenOptions::new().write(true).create(true), &lock)
             .unwrap();
         assert_eq!(delete(&app, "Held", &running), Err(ProfileError::InUse));
         assert!(held.root().exists());
@@ -1547,7 +1549,11 @@ mod tests {
         let outside = temp_root("escape-outside");
         fs::write(outside.join("precious.txt"), "keep").unwrap();
         fs::create_dir_all(app.join("Profiles")).unwrap();
-        if std::os::windows::fs::symlink_dir(&outside, app.join("Profiles").join("Link")).is_err() {
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir;
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_dir;
+        if symlink_dir(&outside, app.join("Profiles").join("Link")).is_err() {
             // Creating symlinks needs a privilege some accounts lack; the check is then moot.
             let _ = fs::remove_dir_all(&app);
             let _ = fs::remove_dir_all(&outside);
@@ -1697,11 +1703,7 @@ mod tests {
         fs::create_dir_all(&stale).unwrap();
         fs::create_dir_all(&live).unwrap();
         fs::write(stale.join("data"), "private").unwrap();
-        let _lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .share_mode(0)
-            .open(live.join(LOCK_FILE_NAME))
+        let _lock = crate::session::open_marker(OpenOptions::new().write(true).create(true), &live.join(LOCK_FILE_NAME))
             .unwrap();
         sweep_stale_guests(&app).unwrap();
         assert!(!stale.exists());
@@ -1792,6 +1794,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn every_persisted_path_resolves_under_the_data_root() {
         let root = Path::new(r"D:\sandbox\bowser-data");
         let profiles = [

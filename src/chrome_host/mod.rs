@@ -1,35 +1,50 @@
 //! HTML chrome host: the WebView2 toolbar bridge, its wire protocol and embedded assets.
 //! See docs/html-chrome-protocol.md.
 
+#[cfg(windows)]
 pub mod passwords_page; // the settings page's Passwords and autofill section (src/autofill, src/passwords)
+#[cfg(windows)]
 pub mod page_tools_page; // the settings page's Page tools section (src/page_tools.rs)
+#[cfg(windows)]
 pub mod address_page; // the address bar, search and bookmark options (src/address_settings.rs)
 pub mod assets;
 #[cfg(test)]
 mod fingerprint;
+#[cfg(windows)]
 pub mod host;
+#[cfg(windows)]
 mod shared_renderer; // one BrowsingInstance (one renderer) for the chrome views of an environment
 pub mod handshake;
 pub mod json;
 pub mod protocol;
+#[cfg(windows)]
 pub mod settings;
+#[cfg(windows)]
 pub mod history_page; // bowser://history (docs/design/history-page.md)
+#[cfg(windows)]
 pub mod downloads_page; // bowser://downloads (docs/design/downloads.md)
+#[cfg(windows)]
 pub mod commands_page; // the settings page's Keyboard and Quick Commands sections (docs/commands.md)
+#[cfg(windows)]
 pub mod start_page; // the new-tab start page's wire (docs/design/start-page.md)
+#[cfg(windows)]
 pub mod extensions_page; // the settings page's Extensions section and the toolbar button (docs/extensions.md)
 // --- split view ---
 pub mod split;
 // --- end split view ---
 pub mod tab_drag; // the native ghost of a held tab (docs/design/tab-drag.md)
 // --- panel host (lane P) ---
+#[cfg(windows)]
 pub mod panels;
 // --- end panel host ---
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::RECT;
+#[cfg(not(windows))]
+use crate::chrome::layout::Rect as RECT;
 
 use crate::chrome::layout::Layout;
 use crate::chrome::rail::{RailEntry, RailIcon, RailKey, WorkspaceGlyph};

@@ -6,6 +6,7 @@
 //! bindings reports a thrown script as an error. If that call is unavailable, `ExecuteScript`
 //! reports a throw as JSON `null`, the same result as a script that returns `null`.
 
+#[cfg(windows)]
 mod host;
 
 use std::{
@@ -19,6 +20,7 @@ use url::Url;
 
 use crate::blocker::json::{array_elements, field, string_value, whole_object};
 
+#[cfg(windows)]
 pub use host::serve;
 
 /// Default loopback port. Agents can rely on this when `--agent-port` is omitted.
@@ -781,6 +783,10 @@ mod tests {
     use crate::performance::LaunchOptions;
     use std::path::Path;
 
+    fn agent_dir() -> PathBuf {
+        std::env::temp_dir().join("bowser-agent-parse-test")
+    }
+
     fn parse(args: &[&str]) -> Result<LaunchOptions, String> {
         LaunchOptions::parse_from(
             args.iter().map(|arg| (*arg).to_owned()),
@@ -790,7 +796,7 @@ mod tests {
 
     #[test]
     fn argv_without_agent_leaves_the_interface_off_and_rejects_unknown_flags() {
-        let options = parse(&["--data-dir", r"C:\bowser-agent-parse-test"]).unwrap();
+        let options = parse(&["--data-dir", agent_dir().to_str().unwrap()]).unwrap();
         assert!(!options.agent);
         assert!(options.agent_call.is_none());
         assert!(!should_listen(options.agent));
@@ -812,7 +818,7 @@ mod tests {
         let refused = parse(&[
             "--agent",
             "--data-dir",
-            r"C:\bowser-agent-parse-test",
+            agent_dir().to_str().unwrap(),
             "--agent-bind",
             "0.0.0.0",
         ])
@@ -856,7 +862,7 @@ mod tests {
 
     #[test]
     fn two_session_names_map_to_distinct_storage_identities() {
-        let root = Path::new(r"C:\bowser-agent-parse-test");
+        let root = &agent_dir();
         let alpha = session_dir(root, "alpha").unwrap();
         let beta = session_dir(root, "beta").unwrap();
         assert_ne!(alpha, beta);
@@ -891,7 +897,7 @@ mod tests {
         let options = parse(&[
             "--agent",
             "--data-dir",
-            r"C:\bowser-agent-parse-test",
+            agent_dir().to_str().unwrap(),
         ])
         .unwrap();
         assert!(should_listen(options.agent));

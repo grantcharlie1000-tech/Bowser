@@ -1252,6 +1252,7 @@ pub fn widget_links(store: &BookmarkStore, folder: u64) -> Vec<(u64, String, Str
         .collect()
 }
 
+#[cfg(windows)]
 pub mod service;
 
 #[cfg(test)]

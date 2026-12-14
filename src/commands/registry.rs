@@ -6,11 +6,15 @@
 //! Nothing else needs to know about it: the keyboard editor, the cheat sheet, the palette, chains and
 //! `run_command` in `win32/command_actions.rs` all iterate this table.
 
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
 
-use crate::{app::AppRef, shortcuts::Command};
+#[cfg(windows)]
+use crate::app::AppRef;
+use crate::shortcuts::Command;
 
 /// Where a handler runs: the window that asked and its app.
+#[cfg(windows)]
 pub struct Context<'a> {
     pub hwnd: HWND,
     pub app: &'a AppRef,
@@ -24,7 +28,10 @@ pub enum Handler {
     /// An action string the palette's runner handles (`run_palette_command`).
     Action(&'static str),
     /// A self-contained function. New commands use this: no window code needs to change.
+    #[cfg(windows)]
     Run(fn(&Context)),
+    #[cfg(not(windows))]
+    WindowsOnly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +149,17 @@ const fn browser(mut command: CommandDef) -> CommandDef {
 }
 
 use Category as C;
-use Handler::{Action, Key, Run};
+use Handler::{Action, Key};
+
+// Keep command ids, saved shortcuts and toolbar preferences portable.
+macro_rules! native {
+    ($function:ident) => {{
+        #[cfg(windows)]
+        { Handler::Run(crate::win32::$function) }
+        #[cfg(not(windows))]
+        { Handler::WindowsOnly }
+    }};
+}
 use PaletteKind::{Action as Page, Command as Cmd, Hidden};
 
 /// Every built-in command. The order is the palette's order for an empty search and the keyboard
@@ -205,9 +222,9 @@ pub static BUILTINS: &[CommandDef] = &[
     gated(def("copy-link", "Copy address", "Copy the current page's address", C::Page, &["Ctrl+Shift+C"], Page, Key(Command::CopyLink)), Gate::CopyLink),
     gated(def("toggle-sidebar", "Collapse or expand the tab sidebar", "Vertical layout only", C::Tabs, &["Ctrl+S"], Cmd, Key(Command::ToggleSidebar)), Gate::ToggleSidebar),
     // Keyboard and commands (new with the registry).
-    def("shortcuts-cheat-sheet", "Keyboard shortcuts", "Show every shortcut", C::Keyboard, &["Ctrl+F1"], Cmd, Run(crate::win32::run_cheat_sheet)),
-    def("toggle-site-shortcuts", "Prioritise website shortcuts on this site", "On this site, keys the page uses go to the page; the browser keeps its priority list", C::Keyboard, &[], Page, Run(crate::win32::run_toggle_site_shortcuts)),
-    def("keyboard-settings", "Keyboard settings", "Assign shortcuts and edit command chains", C::Keyboard, &[], Cmd, Run(crate::win32::run_keyboard_settings)),
+    def("shortcuts-cheat-sheet", "Keyboard shortcuts", "Show every shortcut", C::Keyboard, &["Ctrl+F1"], Cmd, native!(run_cheat_sheet)),
+    def("toggle-site-shortcuts", "Prioritise website shortcuts on this site", "On this site, keys the page uses go to the page; the browser keeps its priority list", C::Keyboard, &[], Page, native!(run_toggle_site_shortcuts)),
+    def("keyboard-settings", "Keyboard settings", "Assign shortcuts and edit command chains", C::Keyboard, &[], Cmd, native!(run_keyboard_settings)),
     // --- tab options (T1): closed tabs and sessions; run by `run_key_command` / `run_palette_command` ---
     browser(def("reopen-tab", "Reopen closed tab", "Bring back the tab you closed last", C::Tabs, &["Ctrl+Shift+T"], Cmd, Key(Command::ReopenClosedTab))),
     def("closed-tabs", "Closed tabs", "List the tabs closed in this session", C::Tabs, &[], Cmd, Action("closed-tabs")),
@@ -215,48 +232,48 @@ pub static BUILTINS: &[CommandDef] = &[
     def("open-session", "Open Saved Session", "Open a saved session in this window", C::Tabs, &[], Cmd, Action("open-session")),
     // --- end tab options ---
     // --- wave-1 integration: T1 periodic reload, T3 privacy tools, T2 address bar (win32/command_actions.rs) ---
-    def("periodic-reload", "Reload this tab every…", "Reload the page in front on a timer, or stop", C::Tabs, &[], Page, Run(crate::win32::run_periodic_reload)),
-    def("stop-all-reloads", "Stop reloading all tabs", "Stop every periodic reload", C::Tabs, &[], Cmd, Run(crate::win32::run_stop_all_reloads)),
-    def("delete-browsing-data", "Delete browsing data", "Delete history, cookies, cache and more for a period you choose", C::Privacy, &[], Cmd, Run(crate::win32::run_delete_browsing_data)),
-    def("cycle-blocking-level", "Next blocking level for this site", "None, trackers, or trackers and ads for the site in front", C::Privacy, &[], Page, Run(crate::win32::run_cycle_blocking_level)),
-    def("qr-code", "QR code for this page", "Show the page's address as a QR code", C::Page, &[], Page, Run(crate::win32::run_qr_code)),
-    def("toggle-address-bar", "Show or hide the address bar", "Turn Settings > Address bar > Show the address bar on or off", C::Navigation, &[], Cmd, Run(crate::win32::run_toggle_address_bar)),
+    def("periodic-reload", "Reload this tab every…", "Reload the page in front on a timer, or stop", C::Tabs, &[], Page, native!(run_periodic_reload)),
+    def("stop-all-reloads", "Stop reloading all tabs", "Stop every periodic reload", C::Tabs, &[], Cmd, native!(run_stop_all_reloads)),
+    def("delete-browsing-data", "Delete browsing data", "Delete history, cookies, cache and more for a period you choose", C::Privacy, &[], Cmd, native!(run_delete_browsing_data)),
+    def("cycle-blocking-level", "Next blocking level for this site", "None, trackers, or trackers and ads for the site in front", C::Privacy, &[], Page, native!(run_cycle_blocking_level)),
+    def("qr-code", "QR code for this page", "Show the page's address as a QR code", C::Page, &[], Page, native!(run_qr_code)),
+    def("toggle-address-bar", "Show or hide the address bar", "Turn Settings > Address bar > Show the address bar on or off", C::Navigation, &[], Cmd, native!(run_toggle_address_bar)),
     // --- end wave-1 integration ---
     // --- page tools (T7): capture, and notes made from the page (win32/page_tools_ui.rs) ---
-    def("capture-visible", "Capture visible area", "Save what is on screen as a picture", C::Tools, &["Ctrl+Shift+S"], Page, Run(crate::win32::run_capture_visible)),
-    def("capture-full", "Capture full page", "Save the whole page, up to 30000 pixels tall, as one picture", C::Tools, &[], Page, Run(crate::win32::run_capture_full)),
-    def("capture-selection", "Capture selection", "Save the selected part of the page as a picture", C::Tools, &[], Page, Run(crate::win32::run_capture_selection)),
-    def("capture-visible-copy", "Copy capture of visible area", "Copy what is on screen to the clipboard as a picture", C::Tools, &[], Page, Run(crate::win32::run_capture_visible_copy)),
-    def("capture-full-copy", "Copy capture of full page", "Copy the whole page to the clipboard as a picture", C::Tools, &[], Page, Run(crate::win32::run_capture_full_copy)),
-    def("capture-selection-copy", "Copy capture of selection", "Copy the selected part of the page to the clipboard as a picture", C::Tools, &[], Page, Run(crate::win32::run_capture_selection_copy)),
-    def("capture-visible-note", "Capture visible area to a note", "Save what is on screen and add a note that points at it", C::Tools, &[], Page, Run(crate::win32::run_capture_visible_note)),
-    def("capture-full-note", "Capture full page to a note", "Save the whole page and add a note that points at it", C::Tools, &[], Page, Run(crate::win32::run_capture_full_note)),
-    def("capture-selection-note", "Capture selection to a note", "Save the selected part and add a note that points at it", C::Tools, &[], Page, Run(crate::win32::run_capture_selection_note)),
+    def("capture-visible", "Capture visible area", "Save what is on screen as a picture", C::Tools, &["Ctrl+Shift+S"], Page, native!(run_capture_visible)),
+    def("capture-full", "Capture full page", "Save the whole page, up to 30000 pixels tall, as one picture", C::Tools, &[], Page, native!(run_capture_full)),
+    def("capture-selection", "Capture selection", "Save the selected part of the page as a picture", C::Tools, &[], Page, native!(run_capture_selection)),
+    def("capture-visible-copy", "Copy capture of visible area", "Copy what is on screen to the clipboard as a picture", C::Tools, &[], Page, native!(run_capture_visible_copy)),
+    def("capture-full-copy", "Copy capture of full page", "Copy the whole page to the clipboard as a picture", C::Tools, &[], Page, native!(run_capture_full_copy)),
+    def("capture-selection-copy", "Copy capture of selection", "Copy the selected part of the page to the clipboard as a picture", C::Tools, &[], Page, native!(run_capture_selection_copy)),
+    def("capture-visible-note", "Capture visible area to a note", "Save what is on screen and add a note that points at it", C::Tools, &[], Page, native!(run_capture_visible_note)),
+    def("capture-full-note", "Capture full page to a note", "Save the whole page and add a note that points at it", C::Tools, &[], Page, native!(run_capture_full_note)),
+    def("capture-selection-note", "Capture selection to a note", "Save the selected part and add a note that points at it", C::Tools, &[], Page, native!(run_capture_selection_note)),
     // Ctrl+Shift+C stays "Copy address" (its own setting row decides); this chord is free and can be moved to it in Keyboard settings.
-    def("note-from-selection", "Add selection to a new note", "Make a note from the text selected on the page", C::Tools, &["Ctrl+Shift+O"], Page, Run(crate::win32::run_note_from_selection)),
-    def("note-append-selection", "Add selection to an existing note", "Pick a note and add the selected text to its end", C::Tools, &[], Page, Run(crate::win32::run_note_append)),
+    def("note-from-selection", "Add selection to a new note", "Make a note from the text selected on the page", C::Tools, &["Ctrl+Shift+O"], Page, native!(run_note_from_selection)),
+    def("note-append-selection", "Add selection to an existing note", "Pick a note and add the selected text to its end", C::Tools, &[], Page, native!(run_note_append)),
     // --- end page tools ---
     // --- auto-hide (T11): src/auto_hide.rs, win32/window/auto_hide.rs ---
-    def("toggle-auto-hide", "Toggle auto-hide UI", "Hide the toolbars and tabs until the pointer rests at the window edge, or show them again", C::Windows, &["Ctrl+F11"], Cmd, Run(crate::win32::run_toggle_auto_hide)),
-    browser(def("toggle-fullscreen", "Full screen", "Fill the screen with the page; the bars come back when the pointer rests at the edge", C::Windows, &["F11"], Cmd, Run(crate::win32::run_toggle_fullscreen))),
+    def("toggle-auto-hide", "Toggle auto-hide UI", "Hide the toolbars and tabs until the pointer rests at the window edge, or show them again", C::Windows, &["Ctrl+F11"], Cmd, native!(run_toggle_auto_hide)),
+    browser(def("toggle-fullscreen", "Full screen", "Fill the screen with the page; the bars come back when the pointer rests at the edge", C::Windows, &["F11"], Cmd, native!(run_toggle_fullscreen))),
     // --- end auto-hide ---
     // --- tab stacks, tiling and workspaces (T10; win32/stack_ui.rs) ---
-    def("stack-site-tabs", "Group this website's tabs", "Put every tab of this website in one group", C::Tabs, &[], Cmd, Run(crate::win32::run_stack_site)),
-    def("stack-tabs-by-site", "Group all tabs by website", "One group for each website with two or more tabs open; tabs in groups you made stay put", C::Tabs, &[], Cmd, Run(crate::win32::run_stack_all_by_site)),
-    def("unstack", "Ungroup", "Take the tabs out of this group", C::Tabs, &[], Cmd, Run(crate::win32::run_unstack)),
-    browser(def("tile-vertical", "Tile vertically", "Show the selected tabs, or this group, side by side", C::Windows, &["Ctrl+F9"], Cmd, Run(crate::win32::run_tile_vertical))),
-    browser(def("tile-horizontal", "Tile horizontally", "Show the selected tabs, or this group, one above another", C::Windows, &["Ctrl+F8"], Cmd, Run(crate::win32::run_tile_horizontal))),
-    browser(def("tile-grid", "Tile in a grid", "Show the selected tabs, or this group, two by two", C::Windows, &["Ctrl+F7"], Cmd, Run(crate::win32::run_tile_grid))),
-    def("untile", "Untile", "Show the tiled tabs one at a time again", C::Windows, &[], Cmd, Run(crate::win32::run_untile)),
-    def("next-workspace", "Next workspace", "Switch to the workspace below this one in the rail", C::Windows, &[], Cmd, Run(crate::win32::run_next_workspace)),
-    def("previous-workspace", "Previous workspace", "Switch to the workspace above this one in the rail", C::Windows, &[], Cmd, Run(crate::win32::run_previous_workspace)),
+    def("stack-site-tabs", "Group this website's tabs", "Put every tab of this website in one group", C::Tabs, &[], Cmd, native!(run_stack_site)),
+    def("stack-tabs-by-site", "Group all tabs by website", "One group for each website with two or more tabs open; tabs in groups you made stay put", C::Tabs, &[], Cmd, native!(run_stack_all_by_site)),
+    def("unstack", "Ungroup", "Take the tabs out of this group", C::Tabs, &[], Cmd, native!(run_unstack)),
+    browser(def("tile-vertical", "Tile vertically", "Show the selected tabs, or this group, side by side", C::Windows, &["Ctrl+F9"], Cmd, native!(run_tile_vertical))),
+    browser(def("tile-horizontal", "Tile horizontally", "Show the selected tabs, or this group, one above another", C::Windows, &["Ctrl+F8"], Cmd, native!(run_tile_horizontal))),
+    browser(def("tile-grid", "Tile in a grid", "Show the selected tabs, or this group, two by two", C::Windows, &["Ctrl+F7"], Cmd, native!(run_tile_grid))),
+    def("untile", "Untile", "Show the tiled tabs one at a time again", C::Windows, &[], Cmd, native!(run_untile)),
+    def("next-workspace", "Next workspace", "Switch to the workspace below this one in the rail", C::Windows, &[], Cmd, native!(run_next_workspace)),
+    def("previous-workspace", "Previous workspace", "Switch to the workspace above this one in the rail", C::Windows, &[], Cmd, native!(run_previous_workspace)),
     // --- end tab stacks, tiling and workspaces ---
     // --- toolbars and feeds (T13): the Feeds panel; also the panel bar's Feeds button and a command button's target ---
-    def("feeds", "Feeds", "Read the feeds you subscribed to, and subscribe to this page's feed", C::Panels, &[], Cmd, Run(crate::win32::run_open_feeds)),
-    def("subscribe-feed", "Subscribe to this page's feed", "Open Feeds with the feeds this page offers, to preview and subscribe", C::Page, &[], Page, Run(crate::win32::run_open_feeds)),
+    def("feeds", "Feeds", "Read the feeds you subscribed to, and subscribe to this page's feed", C::Panels, &[], Cmd, native!(run_open_feeds)),
+    def("subscribe-feed", "Subscribe to this page's feed", "Open Feeds with the feeds this page offers, to preview and subscribe", C::Page, &[], Page, native!(run_open_feeds)),
     // --- end toolbars and feeds ---
     // --- latency (fix E): Ctrl+B was a hardcoded key in the window procedure; now it is rebindable ---
-    def("bookmarks-panel", "Bookmarks panel", "Open the Bookmarks side panel", C::Bookmarks, &["Ctrl+B"], Cmd, Run(crate::win32::run_bookmarks_panel)),
+    def("bookmarks-panel", "Bookmarks panel", "Open the Bookmarks side panel", C::Bookmarks, &["Ctrl+B"], Cmd, native!(run_bookmarks_panel)),
 ];
 
 /// The command with this id, if it is a built-in.

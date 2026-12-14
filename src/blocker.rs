@@ -50,6 +50,8 @@
 //!   the hook strips (see [`youtube`]), under the same switch, site exceptions and private-tab
 //!   rule as every request rule.
 
+#[cfg(target_os = "linux")]
+pub(crate) mod webkit;
 pub mod cookies;
 pub mod fetch;
 pub(crate) mod json;

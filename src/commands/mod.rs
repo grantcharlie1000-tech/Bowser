@@ -298,6 +298,9 @@ mod tests {
         let live = Live::new(Store::default());
         for (id, key, ctrl) in [("toggle-auto-hide", 0x7A_u32, true), ("toggle-fullscreen", 0x7A, false)] {
             let def = registry::builtin(id).unwrap_or_else(|| panic!("{id} is registered"));
+            #[cfg(not(windows))]
+            assert!(matches!(def.handler, registry::Handler::WindowsOnly));
+            #[cfg(windows)]
             assert!(matches!(def.handler, registry::Handler::Run(_)), "{id} needs no window code");
             let Some(Command::Registered(handle)) = resolve_in(&live, key, ctrl, false, false, &cx()) else { panic!("{id}: the chord is bound") };
             assert_eq!(id_of(handle).as_deref(), Some(id));

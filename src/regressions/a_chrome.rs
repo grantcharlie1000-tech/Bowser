@@ -3,7 +3,9 @@
 
 use crate::chrome::layout::{compute_arranged_in_frame, Arrangement};
 use crate::layout_prefs::BarPosition;
+#[cfg(windows)]
 use crate::chrome_host::host::{view_accepts_command, View};
+#[cfg(windows)]
 use crate::chrome_host::protocol::{Command, SideAction};
 use crate::settings::TabLayout;
 use proptest::prelude::*;
@@ -11,6 +13,7 @@ use proptest::prelude::*;
 /// 5c11d8a41: the Tabs view (which hosts the vertical sidebar) may send every side command:
 /// workspace, new tab, collapse and hover were dropped. Views that never show the sidebar may not.
 /// The domain is finite, so every value is checked.
+#[cfg(windows)]
 #[test]
 fn fix_5c11d8a41_tabs_view_accepts_side_commands() {
     let actions = [SideAction::Workspace, SideAction::NewTab, SideAction::Collapse, SideAction::Hover(true), SideAction::Hover(false)];

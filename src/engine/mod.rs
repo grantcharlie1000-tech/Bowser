@@ -79,11 +79,7 @@ pub struct ProcessFailure {
     pub exit_code: Option<i32>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TrackingPreventionLevel {
-    Balanced,
-    Strict,
-}
+pub use crate::performance::TrackingPreventionLevel;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MemoryUsageTarget {

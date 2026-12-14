@@ -27,6 +27,7 @@
 //! everywhere else, has no tab list button ([`Layout::without_overflow_picker`]): its tabs shrink to a
 //! favicon and the first letters of the title, then the strip scrolls sideways (`ui/src/tabs.ts`).
 
+#[cfg(windows)]
 use windows::Win32::Foundation::RECT;
 
 use crate::chrome::rail::{self, RailKey, RailView};
@@ -231,6 +232,7 @@ impl Rect {
     }
 }
 
+#[cfg(windows)]
 impl From<RECT> for Rect {
     fn from(rect: RECT) -> Self {
         Rect::new(rect.left, rect.top, rect.right, rect.bottom)
@@ -2538,6 +2540,8 @@ pub fn without_rail(mut layout: Layout, dpi: u32, maximised: bool) -> Layout {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
+    use super::Rect as RECT;
     use super::*;
 
     const DPIS: [u32; 4] = [96, 120, 144, 192];
@@ -4219,6 +4223,7 @@ mod tests {
                     // The caption buttons stay at the top right, as tall as the frame's caption strip.
                     assert_eq!(l.caption_area.right, width, "{variant:?} dpi {dpi}");
                     assert_eq!(l.caption_area.top, 0, "{variant:?} dpi {dpi}");
+                    #[cfg(windows)]
                     assert_eq!(l.caption_area.bottom, crate::win32::frame::caption_strip_height(dpi), "{variant:?} dpi {dpi}");
                 }
             }
@@ -5315,7 +5320,9 @@ mod arrangement_tests {
         assert_eq!(compact.row_height(), 30);
         assert_eq!(crate::layout_prefs::UiDensity::Regular.sidebar_row_height(), TAB_ROW_HEIGHT);
         assert_eq!(crate::layout_prefs::UiDensity::Compact.sidebar_row_height(), COMPACT_TAB_ROW_HEIGHT);
+        #[cfg(windows)]
         let rows = crate::chrome::vertical_paint::row_bounds(&compact.with_tab_count(20, 96), 1, Metrics::new(96), 0);
+        #[cfg(windows)]
         assert_eq!(rows.top, compact.rows.top + 30 + 2);
         assert_eq!(compact.with_tab_count(100, 96).max_scroll, 100 * 30 - compact.rows.height());
     }

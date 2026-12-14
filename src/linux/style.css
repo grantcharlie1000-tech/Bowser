@@ -1,0 +1,13 @@
+.toolbar { padding: 6px 10px 4px; }
+.toolbar button, .tab, .tab button { border-radius: 11px; }
+.address { border-radius: 22px; padding: 3px 14px; margin: 0 12px; }
+.tabs { padding: 3px 10px 7px; }
+.tab { background: alpha(@theme_fg_color,.045); }
+.tab button { padding: 1px 7px; min-height: 30px; }
+.tab.selected { background: @theme_base_color; box-shadow: 0 1px 4px alpha(black,.16); }
+.tab.private, .private { background: alpha(#9561ce,.24); }
+.tab.selected.private { box-shadow: inset 0 -2px #9660d3; }
+.message { padding: 6px; background: alpha(@theme_selected_bg_color,.15); }
+.panel { margin: 32px; }
+.panel .heading { font-size: 1.6em; font-weight: bold; margin-bottom: 12px; }
+.panel button { border-radius: 10px; padding: 8px 12px; }

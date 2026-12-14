@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 //! Runs tests/script_checks.ps1 under Windows PowerShell 5.1, the shell the install, update and
 //! uninstall scripts are run with. The checks load functions from the scripts' syntax trees and
 //! work only inside a temporary directory: no script body, registry write or real profile.

@@ -29,8 +29,10 @@ impl Drop for TempDir {
     }
 }
 
+const FOLDER: &str = if cfg!(windows) { r"C:\Users\me\Downloads" } else { "/home/me/Downloads" };
+
 fn path(name: &str) -> PathBuf {
-    PathBuf::from(r"C:\Users\me\Downloads").join(name)
+    Path::new(FOLDER).join(name)
 }
 
 fn start(m: &mut DownloadManager, key: u64, name: &str, total: i64, now_ms: u64) -> u32 {
@@ -102,19 +104,19 @@ fn reserved_windows_device_names_are_prefixed() {
 }
 
 #[test]
-fn long_names_are_capped_in_utf16_units_and_keep_their_extension() {
+fn long_names_are_capped_and_keep_their_extension() {
     let long = format!("{}.pdf", "a".repeat(400));
     let clean = sanitize_file_name(&long);
-    assert_eq!(utf16_len(&clean), MAX_NAME_UNITS);
+    assert_eq!(name_units(&clean), MAX_NAME_UNITS);
     assert!(clean.ends_with(".pdf"));
     // A surrogate pair is never cut in half.
     let emoji = format!("{}.png", "\u{1F600}".repeat(200));
     let clean = sanitize_file_name(&emoji);
-    assert!(utf16_len(&clean) <= MAX_NAME_UNITS);
+    assert!(name_units(&clean) <= MAX_NAME_UNITS);
     assert!(clean.ends_with(".png") && clean.starts_with('\u{1F600}'));
     // An absurd "extension" is part of the name, not preserved.
     let odd = format!("x.{}", "e".repeat(300));
-    assert!(utf16_len(&sanitize_file_name(&odd)) <= MAX_NAME_UNITS);
+    assert!(name_units(&sanitize_file_name(&odd)) <= MAX_NAME_UNITS);
 }
 
 #[test]
@@ -176,7 +178,7 @@ fn a_long_name_still_fits_after_the_counter() {
     let second = unique_path(dir, &name, &|p| p == taken).unwrap();
     assert_ne!(first, second);
     let file = second.file_name().unwrap().to_string_lossy().into_owned();
-    assert!(file.ends_with(" (1).pdf") && utf16_len(&file) <= name_budget(dir));
+    assert!(file.ends_with(" (1).pdf") && name_units(&file) <= name_budget(dir));
 }
 
 #[test]
@@ -996,7 +998,7 @@ fn ids_stay_monotonic_across_restarts_even_when_the_newest_was_removed() {
 fn the_high_water_mark_also_covers_a_file_with_a_missing_header() {
     let tmp = TempDir::new("noheader");
     let file = sample_file(&tmp);
-    std::fs::write(&file, "7\t100\t200\tdone\t5\t5\ta.bin\thttps://a.test/\tC:\\d\\a.bin\t\n").unwrap();
+    std::fs::write(&file, format!("7\t100\t200\tdone\t5\t5\ta.bin\thttps://a.test/\t{FOLDER}/a.bin\t\n")).unwrap();
     let m = DownloadManager::open(&file);
     assert_eq!(m.next_id(), 8);
 }
@@ -1135,17 +1137,17 @@ fn a_guest_list_never_touches_the_disk() {
 
 #[test]
 fn malformed_lines_are_skipped_and_urls_are_revalidated() {
-    let text = "\u{feff}#next\t50\n\
+    let text = format!("\u{feff}#next\t50\n\
         garbage line\n\
-        1\t10\t20\tdone\t5\t5\ta.bin\thttps://a.test/x\tC:\\d\\a.bin\t\n\
-        2\tx\t20\tdone\t5\t5\tb.bin\thttps://a.test/x\tC:\\d\\b.bin\t\n\
-        3\t10\t20\tweird\t5\t5\tc.bin\thttps://a.test/x\tC:\\d\\c.bin\t\n\
-        4\t10\t20\tdone\t5\t5\td.bin\tjavascript:alert(1)\tC:\\d\\d.bin\t\n\
+        1\t10\t20\tdone\t5\t5\ta.bin\thttps://a.test/x\t{FOLDER}/a.bin\t\n\
+        2\tx\t20\tdone\t5\t5\tb.bin\thttps://a.test/x\t{FOLDER}/b.bin\t\n\
+        3\t10\t20\tweird\t5\t5\tc.bin\thttps://a.test/x\t{FOLDER}/c.bin\t\n\
+        4\t10\t20\tdone\t5\t5\td.bin\tjavascript:alert(1)\t{FOLDER}/d.bin\t\n\
         5\t10\t20\tdone\t5\t5\te.bin\thttps://a.test/x\trelative\\e.bin\t\n\
-        1\t10\t20\tdone\t5\t5\tdup.bin\thttps://a.test/x\tC:\\d\\dup.bin\t\n\
-        0\t10\t20\tdone\t5\t5\tzero.bin\thttps://a.test/x\tC:\\d\\zero.bin\t\n\
-        6\t10\t20\tfailed\t5\t-1\t..\\..\\evil.exe\thttps://u:p@a.test/x\tC:\\d\\f.bin\tNo\\tpe\r\n";
-    let (entries, next) = parse(text);
+        1\t10\t20\tdone\t5\t5\tdup.bin\thttps://a.test/x\t{FOLDER}/dup.bin\t\n\
+        0\t10\t20\tdone\t5\t5\tzero.bin\thttps://a.test/x\t{FOLDER}/zero.bin\t\n\
+        6\t10\t20\tfailed\t5\t-1\t..\\..\\evil.exe\thttps://u:p@a.test/x\t{FOLDER}/f.bin\tNo\\tpe\r\n");
+    let (entries, next) = parse(&text);
     let ids: Vec<u32> = entries.iter().map(|e| e.id).collect();
     assert_eq!(ids, vec![1, 4, 6]);
     assert_eq!(next, 50);
@@ -1161,7 +1163,7 @@ fn only_the_newest_entries_are_written_and_read() {
     let file = sample_file(&tmp);
     let mut text = String::new();
     for id in 1..=(MAX_ENTRIES as u32 + 20) {
-        text.push_str(&format!("{id}\t10\t20\tdone\t5\t5\tf{id}.bin\thttps://a.test/x\tC:\\d\\f{id}.bin\t\n"));
+        text.push_str(&format!("{id}\t10\t20\tdone\t5\t5\tf{id}.bin\thttps://a.test/x\t{FOLDER}/f{id}.bin\t\n"));
     }
     std::fs::write(&file, text).unwrap();
     let mut m = DownloadManager::open(&file);

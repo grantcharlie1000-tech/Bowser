@@ -1,0 +1,35 @@
+name: Verify Linux
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install GTK, WebKitGTK and desktop test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool desktop-file-utils
+          rustup default stable
+      - name: Run Rust tests
+        run: cargo test --locked --all-features
+      - name: Build and stage the release
+        run: |
+          cargo build --release --locked
+          python3 tools/install-linux.py --prefix /usr --destdir "$RUNNER_TEMP/stage"
+          desktop-file-validate "$RUNNER_TEMP/stage/usr/share/applications/bowser.desktop"
+      - name: Test the browser and agent with local pages
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" python3 tests/linux_smoke.py "$RUNNER_TEMP/stage/usr/bin/bowser"

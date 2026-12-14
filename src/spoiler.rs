@@ -193,8 +193,12 @@ pub struct OcrCredentials {
 impl OcrCredentials {
     /// 128 random bits each, from the system RNG. `None` when the RNG fails: live feed pushes are unavailable.
     pub fn generate() -> Option<Self> {
+        #[cfg(windows)]
         use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
         let mut bytes = [0u8; 32];
+        #[cfg(target_os = "linux")]
+        std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom").ok()?, &mut bytes).ok()?;
+        #[cfg(windows)]
         if unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.0 < 0 {
             return None;
         }

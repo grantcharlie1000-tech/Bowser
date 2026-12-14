@@ -35,6 +35,7 @@ pub const FEED_URL: &str = "https://raw.githubusercontent.com/grantcharlie1000-t
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
 /// Waited before the first check so the first window is not competing with a network round trip.
+#[cfg(windows)]
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(5);
 pub const FILE_NAME: &str = "spoiler-feed.json";
 /// `SFW.lexicon.limits.maxJson` / `maxTerms`: a feed past either would be refused by the engine.
@@ -785,10 +786,10 @@ pub fn start(dir: &Path, enabled: bool, network: bool) {
     if let Ok(mut wake) = s.wake.lock() {
         wake.enabled = enabled;
     }
-    if !network {
-        return;
+    if network {
+        #[cfg(windows)]
+        let _ = std::thread::Builder::new().name("bowser-spoiler-feed".into()).spawn(worker);
     }
-    let _ = std::thread::Builder::new().name("bowser-spoiler-feed".into()).spawn(worker);
 }
 
 /// The `spoiler_feed` setting. Turning it on checks right away; turning it off stops downloads (a stored feed
@@ -804,6 +805,7 @@ pub fn set_enabled(enabled: bool) {
     s.cv.notify_all();
 }
 
+#[cfg(windows)]
 fn worker() {
     let s = shared();
     let mut due = std::time::Instant::now() + FIRST_CHECK_DELAY;
@@ -843,6 +845,7 @@ fn worker() {
 }
 
 /// One anonymous GET of [`FEED_URL`] through the updater's WinHTTP code.
+#[cfg(windows)]
 fn fetch() -> Result<Vec<u8>, FetchError> {
     use crate::updater::{UpdateError, http};
     let url = crate::updater::validate_https_url(FEED_URL).map_err(|_| FetchError::Unavailable)?;

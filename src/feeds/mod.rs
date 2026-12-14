@@ -10,6 +10,7 @@
 //! `chrome_host::panels::feeds` and its host in `win32::feeds_panel`. Docs: `docs/feeds.md`.
 
 pub mod discover;
+#[cfg(windows)]
 pub mod fetch;
 pub mod parse;
 pub mod store;
@@ -18,6 +19,7 @@ pub mod xml;
 use url::Url;
 
 use discover::FeedLink;
+#[cfg(windows)]
 use fetch::FeedFetchError;
 use parse::{ParseError, ParsedFeed};
 use xml::XmlError;
@@ -37,6 +39,7 @@ pub enum Outcome {
 }
 
 /// Why looking at an address failed, in words for the panel.
+#[cfg(windows)]
 pub fn error_text(error: &FeedFetchError) -> String {
     error.to_string()
 }
@@ -53,6 +56,7 @@ fn parse_error_text(error: &ParseError) -> &'static str {
 /// Fetches `text` (a feed or a web page) and says what it is: a feed, or a page and the feeds it
 /// offers. A YouTube channel or playlist address is turned into its feed address first. Blocks; meant
 /// for a worker thread.
+#[cfg(windows)]
 pub fn look_at(text: &str) -> Result<Outcome, String> {
     let typed = fetch::parse_url(text).map_err(|error| error.to_string())?;
     let target = youtube_feed_address(&typed).unwrap_or(typed);
@@ -61,6 +65,7 @@ pub fn look_at(text: &str) -> Result<Outcome, String> {
 }
 
 /// Fetches a subscribed feed again and reads it. Blocks; meant for a worker thread.
+#[cfg(windows)]
 pub fn refresh_one(url: &str) -> Result<ParsedFeed, String> {
     let url = fetch::parse_url(url).map_err(|error| error.to_string())?;
     let fetched = fetch::fetch(&url).map_err(|error| error_text(&error))?;

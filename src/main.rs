@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::{
     backtrace::Backtrace,
@@ -6,13 +6,17 @@ use std::{
     io::Write,
     panic::PanicHookInfo,
     process::ExitCode,
-    rc::Rc,
 };
 
+use bowser::performance::LaunchOptions;
+#[cfg(windows)]
+use std::rc::Rc;
+#[cfg(windows)]
 use bowser::{
     app::App,
-    performance::{LaunchOptions, PerfLog},
+    performance::PerfLog,
 };
+#[cfg(windows)]
 use windows::{
     Win32::{
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
@@ -21,6 +25,7 @@ use windows::{
     core::w,
 };
 
+#[cfg(windows)]
 fn main() -> ExitCode {
     install_panic_hook();
     let options = match LaunchOptions::parse() {
@@ -170,11 +175,12 @@ fn agent_fail(message: &str) -> ExitCode {
 }
 
 fn agent_argv() -> bool {
-    std::env::args().skip(1).any(|arg| {
+    std::env::args_os().skip(1).filter_map(|arg|arg.into_string().ok()).any(|arg| {
         arg == "--agent" || arg == "--agent-call" || arg.starts_with("--agent-call=")
     })
 }
 
+#[cfg(windows)]
 fn agent_server(options: LaunchOptions) -> ExitCode {
     let Some(dir) = options.data_dir.clone() else {
         return agent_fail("--agent requires --data-dir");
@@ -272,6 +278,7 @@ fn append_crash_log(info: &PanicHookInfo<'_>) {
     let _ = file.write_all(entry.as_bytes());
 }
 
+#[cfg(windows)]
 fn show_error(message: &str) {
     let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
@@ -281,5 +288,38 @@ fn show_error(message: &str) {
             w!("Bowser"),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> ExitCode {
+    if let Some(arg) = std::env::args_os().nth(1) {
+        if arg == "--version" || arg == "-V" {
+            println!("Bowser {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        if arg == "--help" || arg == "-h" {
+            println!("Bowser {}\n\
+                Usage: bowser [--data-dir /path] [--profile NAME | --guest] [--dev] [--new-window] [--open-url URL ...] [URL or file]\n\
+                bowser --agent --data-dir /path [--agent-port PORT]\n\
+                bowser --agent-call OP [--session NAME] [--agent-port PORT] [options]", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+    }
+    let result = LaunchOptions::parse().and_then(|options| {
+        if options.agent_call.is_some() {
+            return Ok(agent_client(&options));
+        }
+        bowser::linux::prepare(&options)?;
+        install_panic_hook();
+        bowser::linux::run(options).map(|()| ExitCode::SUCCESS)
+    });
+    match result {
+        Ok(code) => code,
+        Err(error) if agent_argv() => agent_fail(&error),
+        Err(error) => {
+            eprintln!("Bowser: {error}");
+            ExitCode::FAILURE
+        }
     }
 }

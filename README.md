@@ -1,8 +1,20 @@
 # Bowser
 
-A small experimental x64 Windows browser: one native window, one native address/search input, and a WebView2 viewport. Its goal is useful browsing with few application components and measured resource use.
+Bowser is an experimental browser written in Rust. It uses GTK 4 and WebKitGTK on Linux and Win32 and WebView2 on Windows.
 
-## Stable download
+## Linux
+
+See the [Linux guide](docs/linux.md) for installation, features, limitations and desktop tests. On Debian 13 or Ubuntu 24.04 with a current stable Rust toolchain, run these commands from this directory.
+
+```sh
+sudo apt install build-essential pkg-config libwebkitgtk-6.0-dev
+cargo build --release --locked
+./target/release/bowser --dev
+```
+
+The sections below describe the Windows version. The Linux version has its own interface and release process.
+
+## Stable download for Windows
 
 The clickable application is [Bowser.exe](https://github.com/grantcharlie1000-tech/Bowser/releases/download/v0.0.29/Bowser.exe) from the [v0.0.29 release](https://github.com/grantcharlie1000-tech/Bowser/releases/tag/v0.0.29), the build pinned by `stable/release.json`. That file is authoritative: when it names a newer tag, use that release. It is a 64-bit Windows 10 or 11 program. Windows needs the installed [Evergreen WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section); current Microsoft Edge already includes it.
 

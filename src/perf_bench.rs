@@ -391,10 +391,13 @@ fn history_benches() {
         }
         black_box(history);
     });
-    let shown: Vec<(u64, String, String)> = entries.iter().rev().take(500).cloned().collect();
-    bench("history_panel_snapshot_500", 1, || {
-        black_box(chrome_host::panels::history::snapshot_with(black_box(&shown), "", 1_763_000_000, 0, |_| None));
-    });
+    #[cfg(windows)]
+    {
+        let shown: Vec<(u64, String, String)> = entries.iter().rev().take(500).cloned().collect();
+        bench("history_panel_snapshot_500", 1, || {
+            black_box(chrome_host::panels::history::snapshot_with(black_box(&shown), "", 1_763_000_000, 0, |_| None));
+        });
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

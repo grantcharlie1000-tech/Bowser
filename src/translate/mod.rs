@@ -14,8 +14,10 @@
 //! Everything that comes back from a page or from Google is validated here or in `google`
 //! ([`parse_reply`], `google::parse_answer`) before it is used; see `docs/translate.md`.
 
+#[cfg(windows)]
 pub mod google;
 pub mod json;
+#[cfg(windows)]
 pub mod net;
 
 use url::Url;
@@ -111,10 +113,19 @@ pub fn parse_lang(field: &str) -> Option<Lang> {
 pub fn ui_language() -> &'static str {
     use std::sync::OnceLock;
     static LANGUAGE: OnceLock<String> = OnceLock::new();
-    LANGUAGE.get_or_init(|| windows_ui_language().and_then(|tag| normalize_lang(&tag)).unwrap_or_else(|| "en".to_owned()))
+    LANGUAGE.get_or_init(|| system_ui_language().and_then(|tag| normalize_lang(&tag)).unwrap_or_else(|| "en".to_owned()))
 }
 
-fn windows_ui_language() -> Option<String> {
+#[cfg(target_os = "linux")]
+fn system_ui_language() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .and_then(|value| normalize_lang(value.split('.').next()?))
+}
+
+#[cfg(windows)]
+fn system_ui_language() -> Option<String> {
     use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
     use windows::core::PWSTR;
     let mut count = 0u32;
@@ -579,6 +590,7 @@ mod tests {
         assert_eq!(should_offer(&private), Offer::Offer, "private: never is ignored");
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_language_table_is_codes_google_takes_and_settings_can_hold() {
         let codes = target_languages();

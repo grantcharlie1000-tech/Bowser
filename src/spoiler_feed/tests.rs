@@ -457,6 +457,7 @@ fn the_builtin_version_is_read_from_the_bundle_source() {
     assert_eq!(builtin_lexicon_version("SFW.lexicon = (function () {\n  const VERSION = \"x y\";\n"), "built-in");
 }
 
+#[cfg(windows)]
 #[test]
 fn the_check_interval_and_url_are_the_documented_ones() {
     assert_eq!(CHECK_INTERVAL, Duration::from_secs(43_200));

@@ -50,7 +50,7 @@ pub const BUBBLE_ROWS: usize = 5;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest page snapshot sent (the page refuses inbound messages over 256 KiB).
 pub const MAX_SNAPSHOT_BYTES: usize = 240 * 1024;
-/// Longest file name Bowser creates (UTF-16 units), before the folder's own length is considered.
+/// Longest file name Bowser creates (UTF-16 units on Windows, bytes on Linux), before the folder's own length is considered.
 pub const MAX_NAME_UNITS: usize = 150;
 const MAX_NAME_JSON: usize = 200;
 const MAX_HOST_JSON: usize = 120;
@@ -157,7 +157,7 @@ pub fn store_placeholder_id(url: &str) -> Option<String> {
     if ids.next().is_some() {
         return None;
     }
-    crate::crx_fetch::parse_extension_id(&id).ok()
+    (id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))).then_some(id)
 }
 
 /// What a Retry of a recorded download should do with `url`: open it again, open the extension's Web
@@ -395,14 +395,14 @@ pub fn is_hidden_format_char(c: char) -> bool {
         || c == '\u{feff}'
 }
 
-fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
+fn name_units(text: &str) -> usize {
+    if cfg!(windows) { text.encode_utf16().count() } else { text.len() }
 }
 
-fn truncate_utf16(text: &str, max_units: usize) -> &str {
+fn truncate_name(text: &str, max_units: usize) -> &str {
     let mut units = 0;
     for (at, c) in text.char_indices() {
-        units += c.len_utf16();
+        units += if cfg!(windows) { c.len_utf16() } else { c.len_utf8() };
         if units > max_units {
             return &text[..at];
         }
@@ -434,7 +434,7 @@ pub fn split_extension(name: &str) -> (&str, &str) {
 }
 
 /// A file name that is safe to create: one path component, no characters Windows rejects, no
-/// reserved device name, no trailing dot or space, at most [`MAX_NAME_UNITS`] UTF-16 units with the
+/// reserved device name, no trailing dot or space, at most [`MAX_NAME_UNITS`] units (UTF-16 on Windows, bytes on Linux) with the
 /// extension kept. Never empty (`download` stands in).
 pub fn sanitize_file_name(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
@@ -447,24 +447,24 @@ pub fn sanitize_file_name(raw: &str) -> String {
     fit_name(&name, MAX_NAME_UNITS)
 }
 
-/// `name` cut to `max_units` UTF-16 units, keeping the extension when it leaves room for a stem.
+/// `name` cut to `max_units` units (UTF-16 on Windows, bytes on Linux), keeping the extension when it leaves room for a stem.
 fn fit_name(name: &str, max_units: usize) -> String {
-    if utf16_len(name) <= max_units {
+    if name_units(name) <= max_units {
         return name.to_owned();
     }
     let (stem, ext) = split_extension(name);
-    let ext_units = utf16_len(ext);
+    let ext_units = name_units(ext);
     if ext_units + 8 > max_units {
-        return truncate_utf16(name, max_units).trim_end_matches(['.', ' ']).to_owned();
+        return truncate_name(name, max_units).trim_end_matches(['.', ' ']).to_owned();
     }
-    let stem = truncate_utf16(stem, max_units - ext_units).trim_end_matches(['.', ' ']);
+    let stem = truncate_name(stem, max_units - ext_units).trim_end_matches(['.', ' ']);
     format!("{stem}{ext}")
 }
 
 /// The longest name that still fits a path in `dir` (Windows' 259 characters), with room for the
 /// ` (NNNN)` suffix a clash adds. Never below 24 or above [`MAX_NAME_UNITS`].
 pub fn name_budget(dir: &Path) -> usize {
-    let used = utf16_len(&dir.to_string_lossy()) + 1 + 7;
+    let used = name_units(&dir.to_string_lossy()) + 1 + 7;
     259usize.saturating_sub(used).clamp(24, MAX_NAME_UNITS)
 }
 
@@ -479,8 +479,8 @@ pub fn unique_path(dir: &Path, name: &str, taken: &dyn Fn(&Path) -> bool) -> Opt
     let (stem, ext) = split_extension(&name);
     for n in 1..=9999u32 {
         let suffix = format!(" ({n})");
-        let room = name_budget(dir).saturating_sub(utf16_len(ext) + suffix.len());
-        let stem = truncate_utf16(stem, room.max(1)).trim_end_matches(['.', ' ']);
+        let room = name_budget(dir).saturating_sub(name_units(ext) + suffix.len());
+        let stem = truncate_name(stem, room.max(1)).trim_end_matches(['.', ' ']);
         let candidate = dir.join(format!("{stem}{suffix}{ext}"));
         if !taken(&candidate) {
             return Some(candidate);
@@ -1177,7 +1177,7 @@ impl DownloadManager {
                     for (day, list) in &days {
                         a.object(|o| {
                             o.string("label", &day_label(*day, today));
-                            o.string("date", &crate::win32::history_civil_date(*day));
+                            o.string("date", &crate::productivity::civil_from_days(*day));
                             o.uint("count", list.len() as u64);
                         });
                         for entry in list {
@@ -1494,7 +1494,7 @@ fn day_label(day: i64, today: i64) -> String {
     match today - day {
         0 => "Today".to_owned(),
         1 => "Yesterday".to_owned(),
-        _ => crate::win32::history_civil_date(day),
+        _ => crate::productivity::civil_from_days(day),
     }
 }
 

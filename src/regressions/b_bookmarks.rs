@@ -1,7 +1,9 @@
 use proptest::prelude::*;
 use std::{collections::HashMap, fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 use crate::bookmarks::BookmarkStore;
+#[cfg(windows)]
 use crate::chrome_host::start_page::Action;
+#[cfg(windows)]
 use crate::start_page::service::{apply, Paths};
 
 static N: AtomicU64 = AtomicU64::new(0);
@@ -96,6 +98,7 @@ proptest! {
 
     /// 710c9dc81 (H3-1/OB-6): the start page refuses an edit when the bookmarks cannot be read and
     /// leaves the file as it was (it used to save an empty store over it).
+    #[cfg(windows)]
     #[test]
     fn b_start_page_edit_refused_when_bookmarks_unreadable(
         junk in "[a-z ]{1,30}",

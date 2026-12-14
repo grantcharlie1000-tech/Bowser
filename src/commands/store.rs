@@ -200,6 +200,9 @@ impl std::fmt::Debug for Handler {
         match self {
             Self::Key(command) => write!(f, "Key({command:?})"),
             Self::Action(action) => write!(f, "Action({action})"),
+            #[cfg(not(windows))]
+            Self::WindowsOnly => write!(f, "WindowsOnly"),
+            #[cfg(windows)]
             Self::Run(_) => write!(f, "Run(..)"),
         }
     }

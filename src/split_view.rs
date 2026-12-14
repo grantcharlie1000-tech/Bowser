@@ -20,12 +20,14 @@
 //! [`SplitView::cells`] maps the layout onto the page's four quadrants, which is how drops, focus
 //! moves and closing a pane are decided.
 
+#[cfg(any(windows, test))]
 use std::collections::HashSet;
 
 use crate::tabs::TabId;
 
 /// One controller visibility change in a tab or pane switch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(any(windows, test))]
 pub(crate) enum SwitchStep {
     Show(TabId),
     Hide(TabId),
@@ -33,6 +35,7 @@ pub(crate) enum SwitchStep {
 
 /// Shows every next pane before hiding any pane outside the next view. The complete visible set
 /// is needed here: the focused tab alone cannot account for a split's other controllers.
+#[cfg(any(windows, test))]
 pub(crate) fn visibility_steps(old_visible: &HashSet<TabId>, next: &[TabId]) -> Vec<SwitchStep> {
     next.iter()
         .copied()

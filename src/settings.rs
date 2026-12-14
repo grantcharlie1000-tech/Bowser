@@ -1718,6 +1718,8 @@ mod tests {
         assert_eq!(back.sidebar_width, 300);
     }
 
+    const SAMPLE_DOWNLOAD: &str = if cfg!(windows) { r"D:\Downloads\Bowser" } else { "/home/test/Downloads" };
+
     fn sample() -> Settings {
         Settings {
             tab_layout: TabLayout::Vertical,
@@ -1774,7 +1776,7 @@ mod tests {
             pin_new_tab_groups: true,
             split_edge_drop: false,
             block_youtube_video_ads: false,
-            download_dir: r"D:\Downloads\Bowser".to_owned(),
+            download_dir: SAMPLE_DOWNLOAD.to_owned(),
             ask_download_location: true,
             translate_offer: false,
             translate_auto: true,
@@ -2077,6 +2079,19 @@ foo=1
     }
 
     #[test]
+    #[cfg(unix)]
+    fn linux_download_settings_round_trip_and_reject_relative_paths() {
+        let parsed = Settings::parse("download_dir=/home/test/My Downloads\nask_download_location=yes\n");
+        assert_eq!(parsed.download_dir, "/home/test/My Downloads");
+        assert!(parsed.ask_download_location);
+        assert_eq!(Settings::parse(&render_updated("", &parsed)), parsed);
+        for bad in ["relative", "relative/dir", "D:/Saved", "/a\nb", &format!("/{}", "d".repeat(MAX_DOWNLOAD_DIR_CHARS))] {
+            assert_eq!(parse_download_dir(bad), None);
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn download_settings_round_trip_and_reject_unusable_folders() {
         let defaults = Settings::default();
         assert_eq!((defaults.download_dir.as_str(), defaults.ask_download_location), ("", false));
@@ -2161,7 +2176,7 @@ foo=1
              startup_pages=https://a.example/ https://b.example/\r\nstart_widgets=true\r\nstart_widget_columns=4\r\n\
              start_widget_height=tall\r\nstart_widget_bg=custom\r\nstart_widget_color=#336699\r\nstart_widget_drag=false\r\nstart_dials=true\r\n\
              start_search=false\r\nstart_clock=false\r\nstart_wallpaper=ocean\r\nstart_wallpaper_dim=40\r\n\
-             spoiler_protection=off\r\nspoiler_mode=balanced\r\nspoiler_reduced_effects=true\r\nspoiler_ocr=off\r\nspoiler_feed=off\r\n".to_owned()
+             spoiler_protection=off\r\nspoiler_mode=balanced\r\nspoiler_reduced_effects=true\r\nspoiler_ocr=off\r\nspoiler_feed=off\r\n".replace(r"D:\Downloads\Bowser", SAMPLE_DOWNLOAD)
                 // The address bar, search and bookmark options follow, one line each (address_settings.rs).
                 + &crate::address_settings::AddressSettings::default().render_into("", "\r\n")
                 + &crate::page_tools::PageTools::default().render_into("", "\r\n")
@@ -2188,7 +2203,7 @@ foo=1
             (|s| s.translate_offer = false, |s| s.blocker_level = BlockerLevel::Trackers),
             (|s| s.sidebar_collapsed = true, |s| s.minimal_url = false),
             (|s| s.tabs.keep_window = !s.tabs.keep_window, |s| s.theme = Theme::System),
-            (|s| s.download_dir = "D:\\Saved".into(), |s| s.address.select_on_activate = !s.address.select_on_activate),
+            (|s| s.download_dir = SAMPLE_DOWNLOAD.into(), |s| s.address.select_on_activate = !s.address.select_on_activate),
         ];
         for (app_change, page_change) in pairs {
             let mut memory = base.clone();
@@ -2377,7 +2392,7 @@ nick_tabs=t
         let mut full = Settings {
             blocker_allow: (0..MAX_BLOCKER_ALLOW).map(|n| format!("{n:03}{}.example", "a".repeat(28))).collect(),
             ui_font: "f".repeat(MAX_UI_FONT_CHARS),
-            download_dir: format!("C:\\{}", "d".repeat(MAX_DOWNLOAD_DIR_CHARS - 3)),
+            download_dir: format!("{}{}", if cfg!(windows) { "C:/" } else { "/a/" }, "d".repeat(MAX_DOWNLOAD_DIR_CHARS - 3)),
             ..sample()
         };
         full.start.homepage = address(9);

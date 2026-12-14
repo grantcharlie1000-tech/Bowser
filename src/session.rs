@@ -35,13 +35,32 @@ use crate::line_fields::unescape;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
 };
 
 use url::Url;
+
+/// Session and guest markers use the same non-blocking, exclusive lock.
+pub(crate) fn open_marker(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0).open(path)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let file = options.open(path)?;
+        fs2::FileExt::try_lock_exclusive(&file)?;
+        // The previous owner may have unlinked this marker between open and flock.
+        if file.metadata()?.ino() != fs::metadata(path)?.ino() {
+            return Err(io::Error::other("session marker changed"));
+        }
+        Ok(file)
+    }
+}
 
 pub const FILE_NAME: &str = "session.txt";
 pub const PREV_NAME: &str = "session.prev";
@@ -526,7 +545,7 @@ fn read_lock_marker(dir: &Path) -> Result<Option<u32>, ()> {
         return Ok(None);
     }
     let mut text = String::new();
-    match File::open(&lock_path).and_then(|file| file.take(256).read_to_string(&mut text)) {
+    match open_marker(OpenOptions::new().read(true), &lock_path).and_then(|file| file.take(256).read_to_string(&mut text)) {
         Ok(_) => Ok(Some(parse_lock(&text))),
         Err(_) => Err(()),
     }
@@ -830,13 +849,7 @@ impl SessionStore {
         fs::create_dir_all(dir).ok()?;
         let path = dir.join(LOCK_NAME);
         let existed = path.is_file();
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .share_mode(0)
-            .open(&path)
+        let mut file = crate::session::open_marker(OpenOptions::new().read(true).write(true).create(true).truncate(false), &path)
             .ok()?;
         let mut buf = [0u8; 256];
         let n = file.read(&mut buf).unwrap_or(0);
@@ -890,13 +903,7 @@ impl SessionStore {
         if self.lock.is_none() {
             let path = self.dir.join(LOCK_NAME);
             let existed = path.is_file();
-            if let Ok(file) = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .share_mode(0)
-                .open(&path)
+            if let Ok(file) = crate::session::open_marker(OpenOptions::new().read(true).write(true).create(true).truncate(false), &path)
             {
                 self.created_lock = !existed;
                 self.lock = Some(file);
@@ -1777,12 +1784,7 @@ mod tests {
             LockState::Free,
             "stale marker left by a crash"
         );
-        let live = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .share_mode(0)
-            .open(dir.join(LOCK_NAME))
+        let live = crate::session::open_marker(OpenOptions::new().write(true).create(true).truncate(false), &dir.join(LOCK_NAME))
             .unwrap();
         assert_eq!(lock_state(&dir), LockState::HeldByLiveInstance);
         drop(live);

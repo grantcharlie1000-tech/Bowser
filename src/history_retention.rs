@@ -134,7 +134,14 @@ fn live_others(dir: &Path, own: Option<&Path>) -> usize {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| Some(path.as_path()) != own && path.extension().is_some_and(|ext| ext == "run"))
-        .filter(|path| std::fs::remove_file(path).is_err() && path.exists())
+        .filter(|path| {
+            #[cfg(target_os = "linux")]
+            let _lock = match crate::session::open_marker(std::fs::OpenOptions::new().read(true), path) {
+                Ok(file) => file,
+                Err(_) => return path.exists(),
+            };
+            std::fs::remove_file(path).is_err() && path.exists()
+        })
         .count()
 }
 
@@ -154,7 +161,10 @@ impl SessionMarker {
             use std::os::windows::fs::OpenOptionsExt;
             options.share_mode(0x1); // FILE_SHARE_READ only: no delete while this process lives.
         }
+        #[cfg(windows)]
         let file = options.open(&path)?;
+        #[cfg(target_os = "linux")]
+        let file = crate::session::open_marker(&mut options, &path)?;
         Ok((Self { file: Some(file), path }, first))
     }
 

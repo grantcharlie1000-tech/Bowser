@@ -19,14 +19,17 @@
 //! changes its answer between the two lookups (DNS rebinding). The connection is direct, never
 //! through a proxy, so the peer WinHTTP reports is the server itself.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+#[cfg(any(windows, test))]
 use std::{
-    ffi::c_void,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs},
-    sync::atomic::{AtomicBool, Ordering},
+    net::ToSocketAddrs,
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use std::{ffi::c_void, sync::atomic::{AtomicBool, Ordering}};
 use url::Url;
+#[cfg(windows)]
 use windows::{
     Win32::Networking::WinHttp::{
         WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER, WINHTTP_CALLBACK_STATUS_CONNECTING_TO_SERVER,
@@ -46,6 +49,7 @@ pub const MAX_LIST_BYTES: usize = MAX_USER_LIST_BYTES;
 pub const MAX_URL_BYTES: usize = 2048;
 /// Wall-clock limit for the whole fetch, redirects included.
 pub const TOTAL_SECONDS: u64 = 60;
+#[cfg(windows)]
 const MAX_REDIRECTS: usize = 3;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -134,6 +138,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Resolves `host` and returns its addresses only if every one is public.
+#[cfg(any(windows, test))]
 pub(crate) fn resolve_public(host: &str) -> Result<Vec<IpAddr>, FetchError> {
     let mut addresses = Vec::new();
     for address in (host, 443).to_socket_addrs().map_err(|_| FetchError::Network)? {
@@ -149,6 +154,7 @@ pub(crate) fn resolve_public(host: &str) -> Result<Vec<IpAddr>, FetchError> {
 
 /// [`resolve_public`], given at most the time left before `deadline`: the system resolver has no timeout
 /// of its own, so it runs on a short-lived thread that is abandoned if it does not answer in time.
+#[cfg(any(windows, test))]
 pub(crate) fn resolve_public_by(host: &str, deadline: Deadline) -> Result<Vec<IpAddr>, FetchError> {
     let left = deadline.remaining()?;
     let (answer, answered) = std::sync::mpsc::channel();
@@ -164,8 +170,10 @@ pub(crate) fn resolve_public_by(host: &str, deadline: Deadline) -> Result<Vec<Ip
 
 /// The wall-clock end of a whole fetch (every hop's name lookup, connection, request, headers and body).
 #[derive(Clone, Copy, Debug)]
+#[cfg(any(windows, test))]
 pub(crate) struct Deadline(Instant);
 
+#[cfg(any(windows, test))]
 impl Deadline {
     pub(crate) fn after(started: Instant, seconds: u64) -> Self {
         Self(started + Duration::from_secs(seconds))
@@ -177,6 +185,7 @@ impl Deadline {
         if left.is_zero() { Err(FetchError::Network) } else { Ok(left) }
     }
 
+    #[cfg(windows)]
     fn remaining_ms(self) -> Result<i32, FetchError> {
         Ok(i32::try_from(self.remaining()?.as_millis()).unwrap_or(i32::MAX).max(1))
     }
@@ -186,6 +195,7 @@ impl Deadline {
 /// usual one or the time left, whichever is less. `send` is for `WinHttpSendRequest`, which resolves,
 /// connects and sends in one call, so those three share the time left; otherwise (receiving the headers
 /// or a piece of the body) the receive limit gets all of it.
+#[cfg(windows)]
 pub(crate) fn bound_timeouts(handle: *mut c_void, deadline: Deadline, usual: [i32; 4], send: bool) -> Result<(), FetchError> {
     let left = deadline.remaining_ms()?;
     let share = if send { (left / 3).max(1) } else { left };
@@ -197,6 +207,7 @@ pub(crate) fn bound_timeouts(handle: *mut c_void, deadline: Deadline, usual: [i3
 /// (with the name sent in a `Host` header), so a name that changes its answer before WinHTTP looks it up
 /// again cannot send the request elsewhere. An `https` hop keeps the name, which the certificate check
 /// needs; WinHTTP's own lookup there is watched by [`peer_watch`]. IPv4 is preferred; IPv6 is bracketed.
+#[cfg(any(windows, test))]
 pub(crate) fn connect_target(url: &Url, vetted: &[IpAddr]) -> Option<String> {
     let host = url.host_str()?;
     if url.scheme() != "http" {
@@ -229,6 +240,7 @@ pub fn peer_address(text: &[u8]) -> Option<IpAddr> {
 }
 
 /// Longest address text read from a callback, in UTF-16 units (an IPv6 address with a zone id is under 64).
+#[cfg(windows)]
 const MAX_PEER_UNITS: usize = 64;
 
 /// Called by WinHTTP, on the calling thread, as it resolves and connects. `context` is the address of
@@ -236,6 +248,7 @@ const MAX_PEER_UNITS: usize = 64;
 ///
 /// `info` is a NUL-terminated wide string. Whether `length` counts bytes or characters is not something
 /// to rely on, so the string is read up to its NUL, at most `length` units and [`MAX_PEER_UNITS`].
+#[cfg(windows)]
 pub(crate) unsafe extern "system" fn peer_watch(_handle: *mut c_void, context: usize, status: u32, info: *mut c_void, length: u32) {
     if context == 0 || !matches!(status, WINHTTP_CALLBACK_STATUS_NAME_RESOLVED | WINHTTP_CALLBACK_STATUS_CONNECTING_TO_SERVER | WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER) {
         return;
@@ -303,8 +316,10 @@ pub(crate) fn public_host_name(host: &str) -> bool {
     !numeric_like
 }
 
+#[cfg(windows)]
 pub(crate) struct Handle(pub(crate) *mut c_void);
 
+#[cfg(windows)]
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -316,6 +331,7 @@ impl Drop for Handle {
 }
 
 /// Fetches `url` and returns the body's bytes.
+#[cfg(windows)]
 pub fn fetch_list(url: &Url) -> Result<Vec<u8>, FetchError> {
     let deadline = Deadline::after(Instant::now(), TOTAL_SECONDS);
     let mut current = url.clone();
@@ -333,14 +349,17 @@ pub fn fetch_list(url: &Url) -> Result<Vec<u8>, FetchError> {
     Err(FetchError::BadRedirect)
 }
 
+#[cfg(windows)]
 enum Reply {
     Body(Vec<u8>),
     Redirect(String),
 }
 
 /// WinHTTP's usual limits for a list fetch (resolve, connect, send, receive), in milliseconds.
+#[cfg(windows)]
 const LIST_TIMEOUTS: [i32; 4] = [10_000, 10_000, 15_000, 30_000];
 
+#[cfg(windows)]
 fn get_once(url: &Url, deadline: Deadline) -> Result<Reply, FetchError> {
     let host = url.host_str().ok_or(FetchError::Network)?;
     // First check: every address the name resolves to must be public. Lists are https only, so the
@@ -433,6 +452,7 @@ fn get_once(url: &Url, deadline: Deadline) -> Result<Reply, FetchError> {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn location(request: *mut c_void) -> Result<String, FetchError> {
     let mut buffer = vec![0u16; 2048];
     let mut size = (buffer.len() * 2) as u32;
@@ -541,6 +561,7 @@ mod tests {
         assert_eq!(peer_address(&[b'1', 0, 0x00, 0xd8]), None, "an unpaired surrogate");
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_peer_callback_flags_private_or_unreadable_peers_only() {
         let flag = AtomicBool::new(false);

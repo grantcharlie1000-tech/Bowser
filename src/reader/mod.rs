@@ -283,6 +283,7 @@ fn digits(text: &str, max_len: usize) -> Option<u32> {
 
 /// Extract the JSON string literal from a bounded `Runtime.evaluate` result. Ignore exceptions,
 /// canceled promises and other result types, even if they contain a field with reader-like text.
+#[cfg(any(windows, test))]
 pub(crate) fn cdp_result(raw: &str) -> Option<&str> {
     use crate::blocker::json::{field, whole_object};
     if raw.len() > 256 {

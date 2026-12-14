@@ -1,5 +1,5 @@
 use proptest::prelude::*;
-use crate::settings::{mark_agreed, merge_changed, Settings, TrackingLevel, MAX_SLEEP_AFTER_SECS, MIN_SLEEP_AFTER_SECS};
+use crate::settings::{mark_agreed, merge_changed, Settings, MAX_SLEEP_AFTER_SECS, MIN_SLEEP_AFTER_SECS};
 
 fn settings(secs: u64, enabled: bool) -> Settings {
     Settings::parse(&format!("sleep_after_secs={secs}\nsleep_enabled={enabled}\n"))
@@ -38,8 +38,10 @@ proptest! {
     }
 }
 
-use crate::app::keep_file_owned_keys;
+#[cfg(windows)]
+use crate::{app::keep_file_owned_keys, settings::TrackingLevel};
 
+#[cfg(windows)]
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     /// 3e8b16245 Settings audit (tracking prevention is live): the in-memory value of
