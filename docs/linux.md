@@ -177,6 +177,8 @@ Each agent session has its own WebKit storage under `agent-sessions/NAME`. The a
 
 ## Test
 
+Run Linux benchmarks from the root of a Bowser checkout. The installed browser accepts benchmark file URLs under that checkout's `benchmarks/fixtures` directory. It rejects links that point outside the directory.
+
 The desktop tests run in disposable profiles with a local HTTP server. On Debian or Ubuntu add the following packages to the build dependencies. Run these commands from the repository root.
 
 ```sh

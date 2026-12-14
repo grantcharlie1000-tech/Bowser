@@ -84,10 +84,14 @@ impl LaunchOptions {
                     .map_err(|_| "Arguments must be valid Unicode".to_owned())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Self::parse_from(
-            args,
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/fixtures"),
-        )
+        // A Linux package runs on a different machine from the build host.
+        // Resolve its fixtures from the checkout running the benchmark.
+        let fixtures = if cfg!(target_os = "linux") {
+            PathBuf::from("benchmarks/fixtures")
+        } else {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/fixtures")
+        };
+        Self::parse_from(args, &fixtures)
     }
     pub fn parse_from(
         args: impl IntoIterator<Item = String>,
@@ -387,6 +391,12 @@ impl LaunchOptions {
             let root = fixtures
                 .canonicalize()
                 .map_err(|e| format!("Cannot resolve fixture directory: {e}"))?;
+            #[cfg(target_os = "linux")]
+            if fixtures.is_relative()
+                && !std::path::absolute(fixtures).is_ok_and(|dir| dir == root)
+            {
+                return Err("Benchmark fixture directory must be inside the current checkout".into());
+            }
             if !path.is_file() || !path.starts_with(&root) {
                 return Err("Benchmark URL must be a file inside benchmarks/fixtures".into());
             }

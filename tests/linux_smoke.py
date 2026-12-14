@@ -277,8 +277,8 @@ def until(predicate, name):
 
 
 @contextlib.contextmanager
-def start(*args, binary=BROWSER, env=None):
-    proc = subprocess.Popen([binary, *args], stdout=subprocess.PIPE, text=True, env=env)
+def start(*args, binary=BROWSER, env=None, cwd=None):
+    proc = subprocess.Popen([binary, *args], stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
     try:
         yield proc
         assert proc.wait(timeout=10) == 0
@@ -454,10 +454,26 @@ def diagnostics_test(root, base):
     env.pop("BOWSER_DATA_DIR", None)
     log = home / "events.csv"
     profile = home / "network"
-    fixture = (FIXTURES.parents[2] / "benchmarks/fixtures/light.html").resolve()
+    # Use a different checkout path from the machine that compiled Bowser.
+    fixture = home / "benchmarks/fixtures/light.html"
+    fixture.parent.mkdir(parents=True)
+    shutil.copyfile(FIXTURES.parents[2] / "benchmarks/fixtures/light.html", fixture)
+    outside = home / "outside.html"
+    outside.write_text("Not a benchmark")
+    link = fixture.parent / "outside.html"
+    link.symlink_to(outside)
+    rejected = subprocess.run([BROWSER, "--benchmark-log", log, "--benchmark-url", link.as_uri()],
+                              cwd=home, env=env, capture_output=True, timeout=5)
+    assert rejected.returncode != 0 and not log.exists()
+    other = home / "another-root"
+    other.mkdir()
+    (other / "benchmarks").symlink_to(home / "benchmarks", target_is_directory=True)
+    rejected = subprocess.run([BROWSER, "--benchmark-log", log, "--benchmark-url", fixture.as_uri()],
+                              cwd=other, env=env, capture_output=True, timeout=5)
+    assert rejected.returncode != 0 and not log.exists()
     with start("--benchmark-log", log, "--benchmark-url", fixture.as_uri(),
                "--benchmark-user-data-dir", profile, "--benchmark-tracking-prevention", "strict",
-               "--benchmark-memory-pressure", "on", env=env) as proc:
+               "--benchmark-memory-pressure", "on", env=env, cwd=home) as proc:
         window(proc, "BOWSER_BENCH_READY_LIGHT")
         until(lambda: "page_usable," in log.read_text(), "recorded fixture readiness")
         key("ctrl+shift+w")
