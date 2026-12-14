@@ -620,6 +620,7 @@ impl Browser {
     }
 
     fn connect(self: &Rc<Self>) {
+        self.panel_clicks();
         self.toolbar.append(&self.back);
         self.toolbar.append(&self.forward);
         self.toolbar.append(&self.reload);
@@ -959,6 +960,7 @@ impl Browser {
         self.selected.borrow_mut().clear();
         self.message("");
         if self.private(self.active()) {
+            self.close_dock();
             self.address.set_completion(None::<&gtk::EntryCompletion>)
         }
         self.end_find();

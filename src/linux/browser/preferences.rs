@@ -155,6 +155,11 @@ impl Browser {
     }
 
     pub(super) fn zoom(&self, step: ZoomStep) {
+        if self.panel_focused()
+            && let Some(id) = self.panel_app_id()
+        {
+            return self.set_app_options(id, |p| p.zoom = step.apply(p.zoom));
+        }
         self.zoom_tab(self.active(), step)
     }
 

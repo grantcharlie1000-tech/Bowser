@@ -198,7 +198,7 @@ impl Browser {
                 };
                 let ws = m.spaces.active();
                 let workspace = wire::workspace_json_with(
-                    ws.name(),
+                    &self.workspace_title(ws),
                     &format!("g:{}", ws.icon().key()),
                     ws.emoji(),
                     opts.workspaces,

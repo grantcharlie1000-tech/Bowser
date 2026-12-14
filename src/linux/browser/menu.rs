@@ -344,8 +344,12 @@ impl Browser {
             .iter()
             .take(70)
             .map(|space| {
-                item(format!("space-{}", space.id().0), space.name(), "workspace")
-                    .checked(space.id() == self.model.borrow().spaces.active_id())
+                item(
+                    format!("space-{}", space.id().0),
+                    &self.workspace_title(space),
+                    "workspace",
+                )
+                .checked(space.id() == self.model.borrow().spaces.active_id())
             })
             .collect::<Vec<_>>();
         spaces.push(item("workspaces", "Manage workspaces…", "workspace-add"));
@@ -370,6 +374,7 @@ impl Browser {
             ),
             submenu("Tab groups", "tab-group", self.group_options(self.active())),
             submenu("Workspaces", "workspace", spaces),
+            self.app_menu(),
             item("toggle-auto-hide", "Auto-hide interface", "eye-off")
                 .checked(self.shared.settings.borrow().frameless),
             item("toggle-split", "Split view", "split-view")
@@ -434,6 +439,17 @@ impl Browser {
                 }
             }
             "toolbar" => self.dock_panel("toolbar"),
+            "app-add" => self.compose(crate::chrome_host::protocol::ComposerMode::AppAdd, None),
+            _ if id.starts_with("web-panel-") => {
+                if let Ok(n) = id[10..].parse() {
+                    self.open_app(n)
+                }
+            }
+            _ if id.starts_with("restore-panel-") => {
+                if let Ok(n) = id[14..].parse() {
+                    self.restore_app(n)
+                }
+            }
             "exit" => self.window.close(),
             "about" => self.open_settings(Section::About),
             "bookmark-settings" => self.open_settings(Section::Bookmarks),

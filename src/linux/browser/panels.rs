@@ -345,7 +345,7 @@ impl Browser {
                         w.switch()
                     });
                     box_.append(&choice(
-                        space.name(),
+                        &self.workspace_title(space),
                         glib::clone!(
                             #[weak]
                             dialog,

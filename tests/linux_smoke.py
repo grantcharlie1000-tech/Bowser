@@ -33,6 +33,19 @@ class Pages(http.server.BaseHTTPRequestHandler):
                 window.onresize = () => document.title = "Panel {page[-1]} " + innerWidth + "x" + innerHeight;
                 window.onresize();
                 </script>""".encode()
+        elif page == "/metadata":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<title>Untitled</title><meta property="og:title" content="App reference">
+                <meta name="description" content="Page details">"""
+        elif page == "/mailbox":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<h1>Inbox</h1><script>
+                localStorage.setItem("test", "App storage");
+                window.onresize = () => document.title = "(4) App width " + innerWidth;
+                window.onresize();
+                </script>"""
         elif page == "/context":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -463,6 +476,74 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
+def bookmark_details_test(root, base):
+    for fetch in (True, False):
+        data = root / f"Bookmark-{fetch}"
+        data.mkdir()
+        (data / "settings.txt").write_text(f"bm_fetch_metadata={str(fetch).lower()}\n")
+        with start("--data-dir", data, base + "/metadata") as proc:
+            window(proc, "Untitled")
+            key("ctrl+d")
+            window(proc, "Bookmark")
+            key("Escape")
+            marks = data / "bookmarks-v2.txt"
+            until(lambda: marks.is_file() and "/metadata" in marks.read_text(), "new bookmark")
+            assert ("App reference" in marks.read_text()) == fetch
+            details = data / "bookmark-extras.txt"
+            assert (details.exists() and "Page details" in details.read_text()) == fetch
+            key("ctrl+shift+w")
+    print("Bookmark title and description preference passed", flush=True)
+
+
+def app_test(root, base):
+    data = root / "Panels"
+    data.mkdir()
+    (data / "sidebar.txt").write_text(
+        f"bowser-sidebar-v1\nitem\tapps\tapps\t1\napp\t1\tMailbox\t{base}/mailbox\t-\t0\n"
+    )
+    prefs = data / "panel_prefs.txt"
+
+    def launch(proc, muted=False):
+        wid = window(proc, "Panel 1")
+        accessible("Menu", "combo box")
+        time.sleep(0.6)
+        press_control("Menu", "combo box")
+        press_control("Web apps", "menu item")
+        press_control("Mailbox", "menu item")
+        accessible("Mailbox (4)" + (" · Muted" if muted else ""), "label")
+        accessible(re.compile(r"\(4\) App width \d+"), "document web")
+        return wid
+
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = launch(proc)
+        key("ctrl+plus")
+        until(lambda: prefs.exists() and "zoom=110" in prefs.read_text(), "panel zoom")
+        # GTK exposes zero screen coordinates for native controls under Xvfb.
+        # The default dock is on the left and 340 px wide.
+        xdo("mousemove", "286", "111", "click", "1")
+        press_control("Mute app", "menu item")
+        until(lambda: "muted=true" in prefs.read_text(), "panel mute")
+        drag(342, 246, 75, 0)
+        until(lambda: "width=" in prefs.read_text(), "dragged panel width")
+        width = int(re.search(r"width=(\d+)", prefs.read_text())[1])
+        assert 402 <= width <= 422, width
+        key("ctrl+shift+p")
+        window(proc, "Private")
+        key("ctrl+w")
+        window(proc, "Panel 1")
+        until(lambda: "Panel 1 1150x" in xdo("getwindowname", wid), "app closed on private tab")
+        key("ctrl+shift+w")
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = launch(proc, True)
+        until(lambda: f"Panel 1 {1150 - width}x" in xdo("getwindowname", wid), "saved panel size")
+        key("Escape")
+        until(lambda: "Panel 1 1150x" in xdo("getwindowname", wid), "panel dismissed")
+        visit(base + "/storage")
+        window(proc, "Empty storage")
+        key("ctrl+shift+w")
+    print("Pinned app controls, size, restart and storage isolation passed", flush=True)
 
 
 def cycling_test(root, base):
@@ -990,6 +1071,8 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            bookmark_details_test(Path(temp), url)
+            app_test(Path(temp), url)
             cycling_test(Path(temp), url)
             context_test(Path(temp), url)
             language_test(Path(temp), url)

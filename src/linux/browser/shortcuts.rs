@@ -298,6 +298,30 @@ impl Browser {
         self.open_link(url, new);
     }
 
+    pub(super) fn step_workspace(self: &Rc<Self>, steps: i32) {
+        let mut m = self.model.borrow_mut();
+        let order = m.spaces.all().iter().map(|s| s.id()).collect::<Vec<_>>();
+        if let Some(id) =
+            crate::stacks::workspace_scroll_target(&order, m.spaces.active_id(), steps)
+        {
+            m.switch(id);
+            drop(m);
+            self.switch();
+        }
+    }
+
+    pub(super) fn workspace_title(&self, space: &crate::workspaces::Workspace) -> String {
+        if self.shared.settings.borrow().tabs.workspace_counts {
+            format!(
+                "{} · {}",
+                space.name(),
+                crate::stacks::tab_count_label(space.tabs().len())
+            )
+        } else {
+            space.name().to_owned()
+        }
+    }
+
     pub(super) fn dispatch(self: &Rc<Self>, id: &str) {
         if let Some(number) = chains::chain_number(id) {
             if let Some(chain) = registry::live()
@@ -413,24 +437,8 @@ impl Browser {
             }
             "toggle-fullscreen" => "fullscreen",
             "bookmarks-panel" => "bookmarks",
-            "next-workspace" | "previous-workspace" => {
-                let mut m = self.model.borrow_mut();
-                let spaces = m.spaces.all();
-                let current = spaces
-                    .iter()
-                    .position(|s| s.id() == m.spaces.active_id())
-                    .unwrap_or_default();
-                let step = if id == "next-workspace" {
-                    1
-                } else {
-                    spaces.len() - 1
-                };
-                let space = spaces[(current + step) % spaces.len()].id();
-                m.switch(space);
-                drop(m);
-                self.switch();
-                return;
-            }
+            "next-workspace" => return self.step_workspace(1),
+            "previous-workspace" => return self.step_workspace(-1),
             _ => id,
         });
     }

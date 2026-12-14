@@ -3,6 +3,8 @@
 //! `bookmarks-v2.txt` keeps its format (an older Bowser still reads it); this file, keyed by bookmark
 //! id, adds the two fields the address bar's "bookmark nicknames" and the bookmark dialog use.
 
+pub(crate) mod metadata;
+
 use crate::line_fields::{escape, unescape};
 use std::{collections::BTreeMap, fs, io, path::Path};
 

@@ -243,6 +243,15 @@ impl Browser {
                 self.change_setting(|s| s.sidebar_collapsed = !s.sidebar_collapsed)
             }
             Command::Side(SideAction::NewTab) => self.action("new"),
+            Command::RailWheel { d } if kind == ChromeView::Tabs => {
+                let on = {
+                    let s = self.shared.settings.borrow();
+                    s.tabs.workspaces && s.tabs.workspace_scroll
+                };
+                if on {
+                    self.step_workspace(d);
+                }
+            }
             Command::ClosedTabs => self.closed_menu(),
             _ => {}
         }

@@ -16,7 +16,7 @@ fn reorder<T: Copy + Eq>(ids: impl Iterator<Item = T>, id: T, before: Option<T>)
 }
 
 impl Browser {
-    fn sidebar(&self) -> Result<SidebarConfig, String> {
+    pub(super) fn sidebar(&self) -> Result<SidebarConfig, String> {
         SidebarConfig::load(self.shared.profile.root()).map_err(|e| e.to_string())
     }
 
@@ -47,7 +47,7 @@ impl Browser {
         ui::send(&view, &[customize_page::snapshot(&sidebar, &spaces)])
     }
 
-    fn update_sidebar(
+    pub(super) fn update_sidebar(
         &self,
         change: impl FnOnce(&mut SidebarConfig) -> Result<(), SidebarError>,
     ) -> Result<(), String> {
@@ -65,6 +65,7 @@ impl Browser {
         s.save(self.shared.profile.root())
             .map_err(|e| e.to_string())?;
         for w in self.shared.windows.borrow().iter() {
+            w.check_panel_app(&s);
             w.redraw_customize()
         }
         Ok(())
@@ -150,7 +151,7 @@ impl Browser {
         self.redraw_customize();
     }
 
-    pub(super) fn compose(self: &Rc<Self>, mode: ComposerMode, id: Option<u32>) {
+    pub(in crate::linux::browser) fn compose(self: &Rc<Self>, mode: ComposerMode, id: Option<u32>) {
         let mode = match mode {
             ComposerMode::WorkspaceNew => "workspace-new",
             ComposerMode::AppAdd => "app-add",
@@ -179,7 +180,7 @@ impl Browser {
                     }else{
                         w.update_sidebar(|s|{
                             if let Some(id)=id{s.rename_app(id,&name)?;s.edit_url(id,&url)?;}
-                            else{s.add_app(&name,&url)?;}
+                            else{s.add_app(&name,&url)?;s.set_visible(SidebarKind::Apps,true)?;}
                             Ok(())
                         })
                     };
@@ -204,7 +205,7 @@ impl Browser {
             .map(|s| s.apps)
             .unwrap_or_default()
     }
-    fn app_session(&self, id: u32) -> Result<NetworkSession, String> {
+    pub(super) fn app_session(&self, id: u32) -> Result<NetworkSession, String> {
         if let Some(session) = self.shared.app_sessions.borrow().get(&id) {
             return Ok(session.clone());
         }
@@ -224,8 +225,10 @@ impl Browser {
         Ok(session)
     }
     fn clear_apps(self: &Rc<Self>) {
-        if self.dock_view("app").is_some() {
-            self.close_dock()
+        for w in self.shared.windows.borrow().iter() {
+            if w.panel_app_id().is_some() {
+                w.close_dock()
+            }
         }
         glib::spawn_future_local(glib::clone!(
             #[weak(rename_to=w)]
@@ -252,42 +255,5 @@ impl Browser {
                 w.message("Web app data cleared.");
             }
         ));
-    }
-
-    pub(in crate::linux::browser) fn open_app(self: &Rc<Self>, id: u32) {
-        let Some(app) = self.pinned_apps().into_iter().find(|a| a.id == id) else {
-            return;
-        };
-        let network = match self.app_session(id) {
-            Ok(s) => s,
-            Err(e) => return self.message(&e),
-        };
-        let content = webkit6::UserContentManager::new();
-        self.shared.site_protection(&content, false, &app.url);
-        let v = WebView::builder()
-            .user_content_manager(&content)
-            .network_session(&network)
-            .build();
-        v.connect_permission_request(|_, request| {
-            request.deny();
-            true
-        });
-        engine::restrict(
-            &v,
-            None,
-            glib::clone!(
-                #[weak(rename_to=w)]
-                self,
-                move |_, url, gesture| if gesture {
-                    w.open_link(url, true)
-                }
-            ),
-        );
-        self.close_dock();
-        self.viewport.add_overlay(&v);
-        self.dock.current.replace(Some(("app", v.clone())));
-        self.panel_layout();
-        v.load_uri(&app.url);
-        v.grab_focus();
     }
 }

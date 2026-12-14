@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    bookmark_extras::{self, Extras},
+    bookmark_extras::{self, Extras, metadata},
     bookmarks::BookmarkStore,
     chrome_host::address_page::{self, BookmarkDialog, DialogAction, DialogPage},
 };
@@ -34,10 +34,53 @@ impl Browser {
     }
 
     pub(in crate::linux::browser) fn address_dialog(self: &Rc<Self>, qr: bool) {
-        self.bookmark_dialog(self.url(), qr);
+        let url = self.url();
+        let tab = self.active();
+        if !qr
+            && !self.shared.profile.is_guest()
+            && self.shared.settings.borrow().address.fetch_metadata
+            && self.shared.bookmarks.borrow().find_url(&url).is_none()
+            && engine::web_url(&url).is_some()
+            && let Some(view) = self.view()
+            && view.uri().as_deref() == Some(&url)
+        {
+            glib::spawn_future_local(glib::clone!(
+                #[weak(rename_to=w)]
+                self,
+                async move {
+                    let meta = glib::future_with_timeout(
+                        Duration::from_millis(1200),
+                        view.evaluate_javascript_future(
+                            metadata::SCRIPT,
+                            Some(reading::WORLD),
+                            None,
+                        ),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|value| value.to_json(0))
+                    .and_then(|json| metadata::parse_metadata(&json));
+                    if w.active() == tab && w.view() == Some(view) && w.url() == url {
+                        w.bookmark_with_details(url, false, meta);
+                    }
+                }
+            ));
+        } else {
+            self.bookmark_dialog(url, qr);
+        }
     }
 
     pub(in crate::linux::browser) fn bookmark_dialog(self: &Rc<Self>, url: String, qr: bool) {
+        self.bookmark_with_details(url, qr, None)
+    }
+
+    fn bookmark_with_details(
+        self: &Rc<Self>,
+        url: String,
+        qr: bool,
+        meta: Option<(String, String)>,
+    ) {
         let Some(context) = &self.shared.ui else {
             return;
         };
@@ -47,14 +90,19 @@ impl Browser {
         if !qr && self.shared.profile.is_guest() {
             return self.message("Bookmarks are unavailable in a guest session.");
         }
-        let title = self
-            .model
-            .borrow()
-            .tabs
-            .get(self.active())
-            .map(|t| t.title.clone())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| url.clone());
+        let (meta_title, description) = meta.unwrap_or_default();
+        let title = {
+            let model = self.model.borrow();
+            let id = model.tabs.active();
+            let name = model.extra.get(&id).and_then(|e| e.custom_title.as_deref());
+            let title = model
+                .tabs
+                .get(id)
+                .map(|t| t.title.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&url);
+            metadata::bookmark_title(name, title, &meta_title, &url)
+        };
         let added = !qr
             && !self.shared.settings.borrow().address.always_dialog
             && self.shared.bookmarks.borrow().find_url(&url).is_none();
@@ -65,7 +113,7 @@ impl Browser {
                 .borrow()
                 .last_folder()
                 .unwrap_or_default();
-            if let Err(e) = bookmark_extras::save_bookmark(&url, &title, folder, "", "") {
+            if let Err(e) = bookmark_extras::save_bookmark(&url, &title, folder, "", &description) {
                 return self.message(&e);
             }
             self.bookmarks_changed();
@@ -157,7 +205,11 @@ impl Browser {
                                 |b| b.parent.unwrap_or(0),
                             ),
                             nickname: &details.nickname,
-                            description: &details.description,
+                            description: if existing.is_some() {
+                                &details.description
+                            } else {
+                                &description
+                            },
                             folders: &folders,
                             error: &error,
                         })
