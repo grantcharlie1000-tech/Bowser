@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-pub(super) fn get(input: &str, limit: usize) -> Result<Vec<u8>, FetchError> {
+pub(crate) fn get(input: &str, limit: usize) -> Result<Vec<u8>, FetchError> {
     let mut url = fetch::parse_https_url(input)?;
     let deadline = Deadline::after(Instant::now(), fetch::TOTAL_SECONDS);
     for _ in 0..6 {

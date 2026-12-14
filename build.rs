@@ -54,7 +54,7 @@ fn build_page_memory() {
     }
     let status = cc.args(["-shared", "-fPIC", "-fvisibility=hidden", "-Wl,-z,relro,-z,now", "-o"])
         .arg(out.join("page-memory.so"))
-        .args(["src/linux/page_memory.c", "-lwebkitgtk-6.0", "-lgobject-2.0", "-lglib-2.0"])
+        .args(["src/linux/page_memory.c", "-lwebkitgtk-6.0", "-ljavascriptcoregtk-6.0", "-lgobject-2.0", "-lglib-2.0"])
         .status().expect("Compile the WebKit page memory module");
     assert!(status.success(), "Could not compile the WebKit page memory module");
 }

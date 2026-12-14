@@ -126,9 +126,26 @@ impl Browser {
         rows: Vec<Item>,
         pick: impl Fn(&Rc<Self>, &str) + 'static,
     ) {
+        self.menu_with_price(kind, rows, None, pick)
+    }
+
+    pub(super) fn menu_with_price(
+        self: &Rc<Self>,
+        kind: &'static str,
+        mut rows: Vec<Item>,
+        price: Option<crate::currency::Price>,
+        pick: impl Fn(&Rc<Self>, &str) + 'static,
+    ) {
         let Some(context) = &self.shared.ui else {
             return;
         };
+        if let Some(price) = price {
+            if price.currency == crate::currency::target() {
+                crate::currency::cycle();
+            }
+            crate::currency::refresh();
+            rows.insert(0, item("convert", "", ""));
+        }
         self.close_popup();
         let mut picks = Vec::new();
         let mut msg = json!({"v":1,"t":"menu","kind":kind,"tok":1});
@@ -141,7 +158,19 @@ impl Browser {
             picks.push(Some("profiles".to_owned()));
         }
         msg["entries"] = json!(entries(rows, &mut picks));
-        let json = msg.to_string();
+        let message = move || {
+            let Some(price) = price else {
+                return msg.to_string();
+            };
+            let mut changed = msg.clone();
+            let entry = &mut changed["entries"][0];
+            entry["label"] = json!(crate::currency::label(price));
+            entry["currency"] = json!({
+                "symbol": crate::currency::SYMBOLS[crate::currency::target()],
+                "loading": crate::currency::loading()
+            });
+            changed.to_string()
+        };
         let pop = self.popup_backdrop();
         let (anchor_x, anchor_y) = self
             .pointer()
@@ -169,9 +198,13 @@ impl Browser {
                         let mut theme=w.view_state().theme_only();
                         // WebKitGTK composites the flyout gutters over the page. Only the cards are opaque.
                         theme.solid=false;
-                        ui::send(v,&[theme.to_json(),json.clone()])
+                        ui::send(v,&[theme.to_json(),message()])
                     }
                     Command::PopupDismiss{tok:1}|Command::Escape=>w.close_popup(),
+                    Command::PopupAct{tok:1,id:0,n} if price.is_some()=>{
+                        if n==1 { crate::currency::cycle() }
+                        ui::send(v,&[message()])
+                    }
                     Command::PopupPick{tok:1,id}=>{
                         if let Some(Some(action))=picks.get(id as usize) {
                             w.close_popup();

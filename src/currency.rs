@@ -114,15 +114,19 @@ pub fn refresh() {
 }
 
 fn fetch() -> Option<[f64; 5]> {
-    let url =
-        url::Url::parse("https://api.frankfurter.dev/v1/latest?base=GBP&symbols=USD,EUR,NZD,AUD")
-            .ok()?;
-    let mut bytes = Vec::new();
-    crate::updater::http::get(&url, 16_384, &mut |chunk| {
-        bytes.extend_from_slice(chunk);
-        Ok(())
-    })
-    .ok()?;
+    const URL: &str = "https://api.frankfurter.dev/v1/latest?base=GBP&symbols=USD,EUR,NZD,AUD";
+    #[cfg(windows)]
+    let bytes = {
+        let url = url::Url::parse(URL).ok()?;
+        let mut bytes = Vec::new();
+        crate::updater::http::get(&url, 16_384, &mut |chunk| {
+            bytes.extend_from_slice(chunk);
+            Ok(())
+        }).ok()?;
+        bytes
+    };
+    #[cfg(target_os = "linux")]
+    let bytes = crate::linux::fetch::get(URL, 16_384).ok()?;
     parse_rates(std::str::from_utf8(&bytes).ok()?)
 }
 

@@ -33,6 +33,20 @@ class Pages(http.server.BaseHTTPRequestHandler):
                 window.onresize = () => document.title = "Panel {page[-1]} " + innerWidth + "x" + innerHeight;
                 window.onresize();
                 </script>""".encode()
+        elif page == "/context":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<title>Page menu</title>
+              <style>body{margin:40px;font:20px sans-serif}p{margin:10px 0}
+                input{width:280px;height:34px;margin-bottom:12px;display:block}</style>
+              <input id="field" aria-label="Text field" oninput="document.title='Typed '+this.value">
+              <input aria-label="Secret field" type="password">
+              <p><a href="/other.html">A link</a></p>
+              <p id="words">Selected fixture</p><p id="price">USD 250.00</p>
+              <script>
+              const node=document.getElementById(location.hash.slice(1));
+              if(node) getSelection().selectAllChildren(node);
+              </script>"""
         elif page == "/login":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -449,6 +463,36 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
+def context_test(root, base):
+    data = root / "Page menu"
+    data.mkdir()
+    (data / "notes.txt").write_text("bowser-notes-v1\n1\tReport\tHappy Monday\n")
+
+    def menu(name):
+        x, y = accessible(name)
+        xdo("mousemove", str(x), str(y), "click", "3")
+        time.sleep(0.45)
+
+    with start("--data-dir", data, base + "/context") as proc:
+        window(proc, "Page menu")
+        menu("Text field")
+        key("Right", "Down", "Return")
+        window(proc, "Typed Happy Monday")
+        menu("A link")
+        key("Down", "Down", "Return")
+        window(proc, "Private · Agent other")
+        key("ctrl+w")
+        window(proc, "Typed Happy Monday")
+        menu("A link")
+        key("Down", "Return")
+        window(proc, "Agent other")
+        accessible("Text field")
+        key("ctrl+w")
+        window(proc, "Typed Happy Monday")
+        key("ctrl+shift+w")
+    print("Right-click note insertion, private link and split view passed", flush=True)
 
 
 def language_test(root, base):
@@ -923,6 +967,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            context_test(Path(temp), url)
             language_test(Path(temp), url)
             extension_test(Path(temp), url)
             hover_test(Path(temp), url)

@@ -34,6 +34,7 @@ mod autohide;
 mod bookmark_bar;
 mod capture;
 mod commands;
+mod context;
 mod controls;
 mod dialogs;
 mod dock;
@@ -1731,6 +1732,7 @@ impl Shared {
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
         if !private && !self.profile.is_guest() {
             self.extensions.scripts(content);
+            context::track_fields(content);
         }
         if !private
             && !self.profile.is_guest()

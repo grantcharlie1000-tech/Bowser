@@ -16,7 +16,7 @@ pub mod address_suggest;
 pub mod calc;
 pub mod chrome;
 pub mod chrome_host;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod currency;
 pub mod commands;
 #[cfg(any(windows, target_os = "linux"))]

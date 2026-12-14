@@ -71,53 +71,7 @@ impl Browser {
     }
 
     pub(super) fn link_policy(self: &Rc<Self>, id: TabId, view: &WebView) {
-        view.connect_context_menu(glib::clone!(
-            #[weak(rename_to=w)]
-            self,
-            #[upgrade_or]
-            false,
-            move |v, menu, hit| {
-                if !hit.context_is_link() || w.views.borrow().get(&id) != Some(v) {
-                    return false;
-                }
-                let Some(url) = hit.link_uri().as_deref().and_then(engine::web_url) else {
-                    return false;
-                };
-                let action = gio::SimpleAction::new("bowser-link-in-split", None);
-                action.connect_activate(glib::clone!(
-                    #[weak]
-                    w,
-                    move |_, _| {
-                        if w.active() != id || !w.tileable(id) {
-                            return;
-                        }
-                        let private = w.private(id);
-                        let other = {
-                            let mut m = w.model.borrow_mut();
-                            let tab = m.add(private, true);
-                            m.tabs.set_url(tab, Some(url.as_str()));
-                            tab
-                        };
-                        if let Some(layout) = crate::split_view::SplitView::new(
-                            id,
-                            other,
-                            crate::split_view::Pane::Right,
-                        ) {
-                            w.display_layout(layout);
-                        }
-                    }
-                ));
-                menu.insert(
-                    &webkit6::ContextMenuItem::from_gaction(
-                        &action,
-                        "Open link in split view",
-                        None,
-                    ),
-                    1,
-                );
-                false
-            }
-        ));
+        self.website_menu(id, view);
         view.connect_decide_policy(glib::clone!(
             #[weak(rename_to=w)]
             self,
