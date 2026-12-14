@@ -667,6 +667,12 @@ def welcome_test(root, base):
     print("First run, browser import, bookmarks bar and custom shortcut passed", flush=True)
 
 
+def open_extension_settings(proc):
+    visit("bowser://settings/extensions")
+    window(proc, "Settings")
+    settings_ready()
+
+
 def install_folder(proc, source, pattern):
     press_control("Install unpacked…")
     chooser = window(proc, "Choose an extension folder", chooser=True)
@@ -778,11 +784,9 @@ def extension_test(root, base):
             document.querySelector("h1").textContent = "Views so far " + count;
         });
     """)
-    settings = "bowser://settings/extensions"
     with start("--data-dir", data, base + "/page.html") as proc:
         window(proc, "Agent fixture")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         install_folder(proc, source, "http://127.0.0.1/*")
         accessible("Page counter on")
         (source / "page.js").write_text("throw new Error('unreviewed change')")
@@ -799,8 +803,7 @@ def extension_test(root, base):
         visit(base + "/page.html")
         window(proc, "Private · Agent fixture")
         key("ctrl+w")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         press_control("Open Page counter popup")
         window(proc, "Extension — Page counter")
         accessible("Views so far 1", "heading")
@@ -815,16 +818,15 @@ def extension_test(root, base):
     with start("--data-dir", data, base + "/page.html") as proc:
         window(proc, "Agent fixture")
         accessible("Count 2", "heading")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         press_control("Page counter on")
         catalog = data / "extensions-linux.json"
         until(lambda: not json.loads(catalog.read_text())["installed"][0]["enabled"], "disabled extension")
         visit(base + "/page.html")
         window(proc, "Agent fixture")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         press_control("Page counter on")
+        until(lambda: json.loads(catalog.read_text())["installed"][0]["enabled"], "enabled extension")
         press_control("Open Page counter popup")
         window(proc, "Extension — Page counter")
         accessible("Views so far 2", "heading")
@@ -843,13 +845,11 @@ def shield_test(root, base):
     data = root / "Shield"
     source = Path(__file__).resolve().parents[1] / "extensions" / "bowser-shield"
     website = base + "/shield"
-    settings = "bowser://settings/extensions"
     with start("--data-dir", data, website) as proc:
         window(proc, "Request allowed")
         assert Pages.trial.is_set()
         Pages.trial.clear()
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         install_folder(proc, source, "http://*/*\nhttps://*/*")
         accessible("Bowser Shield on")
         def compiled():
@@ -871,8 +871,7 @@ def shield_test(root, base):
         key("alt+shift+s")
         accessible("Don't filter this site", "button")
         key("Escape")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         press_control("Options for Bowser Shield")
         window(proc, "Options — Bowser Shield")
         accessible("Panel shortcut")
@@ -896,8 +895,7 @@ def shield_test(root, base):
         window(proc, "Private · Request allowed")
         assert Pages.trial.is_set()
         key("ctrl+w")
-        visit(settings)
-        window(proc, "Settings")
+        open_extension_settings(proc)
         press_control("Remove Bowser Shield")
         accessible("Confirm removing Bowser Shield")
         key("Tab", "Return")
