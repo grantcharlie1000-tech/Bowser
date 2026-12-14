@@ -24,6 +24,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "agent"
 class Pages(http.server.BaseHTTPRequestHandler):
     restored = threading.Event()
     trial = threading.Event()
+    ranges = []
 
     def do_GET(self):
         page = self.path.split("?")[0]
@@ -197,19 +198,36 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")
             body = b"window.tracked = true"
-        elif page in ("/slow", "/attachment"):
-            self.send_response(200)
+        elif page in ("/slow", "/changed", "/attachment"):
+            length = 96 * 8192
+            start = 0
+            name = {"/slow": "slow.txt", "/changed": "changed.txt", "/attachment": "attachment.bin"}[page]
+            ranged = page != "/attachment"
+            if ranged:
+                match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range", ""))
+                start = int(match[1]) if match else 0
+                self.ranges.append(start)
+            # Simulate a stale If-Range response from a server with new data.
+            changed = page == "/changed" and len(self.ranges) > 1
+            self.send_response(206 if start else 200)
+            if ranged:
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("ETag", '"second"' if changed else '"first"')
+                if start:
+                    self.send_header("Content-Range", f"bytes {start}-{length - 1}/{length}")
             self.send_header("Content-Type", "application/octet-stream")
-            name = "attachment.bin" if page == "/attachment" else "slow.txt"
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             use_app = "Mailbox=AppOnly" in self.headers.get("Cookie", "")
-            self.send_header("Content-Length", str(96 * 8192))
+            self.send_header("Content-Length", str(length - start))
             self.end_headers()
             try:
-                for n in range(96):
-                    self.wfile.write(bytes([n if use_app == (page == "/attachment") else 255]) * 8192)
+                for n in range(start // 8192, 96):
+                    byte = n + 100 if changed else n
+                    self.wfile.write(bytes([byte if use_app == (page == "/attachment") else 255])
+                                     * (8192 - max(0, start - n * 8192)))
                     self.wfile.flush()
-                    time.sleep(0.07)
+                    time.sleep(0.07 if page != "/changed" or not changed else 0.003)
             except ConnectionError:
                 pass
             return
@@ -1029,6 +1047,7 @@ def downloads_test(root, base):
     prefs.write_text(f"download_dir={downloads}\n")
     history = data / "downloads.txt"
     file = downloads / "slow.txt"
+    Pages.ranges.clear()
     with start("--data-dir", data, base + "/page.html") as proc:
         window(proc, "Agent fixture")
         accessible("Menu", "combo box")
@@ -1047,7 +1066,14 @@ def downloads_test(root, base):
         assert file.read_bytes() == b"keep this file" and "\tpaused\t" in history.read_text()
         file.rename(downloads / "mine.txt")
         press_control("Resume slow.txt")
+        accessible("Pause slow.txt")
+        time.sleep(0.6)
+        press_control("Pause slow.txt")
+        until(lambda: "\tpaused\t" in history.read_text(), "second paused state")
+        assert not file.exists()
+        press_control("Resume slow.txt")
         until(lambda: "\tdone\t" in history.read_text(), "completed transfer")
+        assert len(Pages.ranges) == 3 and 0 < Pages.ranges[1] < Pages.ranges[2], Pages.ranges
         assert file.read_bytes() == b"".join(bytes([i]) * 8192 for i in range(96))
         assert history.read_text().count(base + "/slow") == 1
         press_control("Full download history Ctrl+J")
@@ -1056,7 +1082,22 @@ def downloads_test(root, base):
         time.sleep(0.55)
         check_show_in_folder(file)
         key("ctrl+shift+w")
-    print("Download progress, pause, collision, restart and history passed", flush=True)
+    Pages.ranges.clear()
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        accessible("Menu", "combo box")
+        visit(base + "/changed")
+        accessible("Pause changed.txt")
+        time.sleep(0.6)
+        press_control("Pause changed.txt")
+        press_control("Resume changed.txt")
+        until(lambda: history.read_text().count("\tdone\t") == 2, "replacement download")
+        assert len(Pages.ranges) == 3 and Pages.ranges[1] > 0 and Pages.ranges[2] == 0, Pages.ranges
+        assert (downloads / "changed.txt").read_bytes() == b"".join(bytes([i + 100]) * 8192 for i in range(96))
+        assert not list(downloads.glob(".bowser-*"))
+        # A click inside the bubble must not swallow the close-window shortcut.
+        key("ctrl+shift+w")
+    print("Download progress, range resume, collision, entity changes and history passed", flush=True)
 
 
 def bookmark_details_test(root, base):

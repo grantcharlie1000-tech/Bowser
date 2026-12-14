@@ -104,7 +104,8 @@ impl Browser {
             self.close_popup();
             return Propagation::Stop;
         }
-        if self.popup.borrow().is_some() && !self.passive_popup() {
+        let download_shortcut = (ctrl || alt) && self.bubble.upgrade().is_some();
+        if self.popup.borrow().is_some() && !self.passive_popup() && !download_shortcut {
             return Propagation::Proceed;
         }
         if k == K::Escape && self.close_focused_panel() {
@@ -167,6 +168,9 @@ impl Browser {
                     host: parsed.as_ref().and_then(Url::host_str),
                 };
                 if registry::resolve_in(&live, key, ctrl, shift, alt, &cx).is_some() {
+                    if download_shortcut {
+                        self.close_popup();
+                    }
                     if binding.id == "close-split-pane" && self.model.borrow().split.is_none() {
                         self.window.close();
                     } else {

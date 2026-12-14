@@ -41,6 +41,7 @@ dependencies = [
  "proptest",
  "psl",
  "ring",
+ "rustix",
  "serde_json",
  "url",
  "webkit6",

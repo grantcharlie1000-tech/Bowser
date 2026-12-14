@@ -94,6 +94,8 @@ struct Shared {
     active_downloads: RefCell<HashMap<u64, webkit6::Download>>,
     pending_downloads: RefCell<HashMap<WebView, Option<u64>>>,
     paused: RefCell<HashMap<u64, downloads::Paused>>,
+    ranges: RefCell<HashMap<u64, downloads::Assembly>>,
+    assembling: RefCell<HashMap<u64, gio::Cancellable>>,
     filters: RefCell<crate::blocker::webkit::Filters>,
     blocker: RefCell<crate::blocker::BlockerState>,
     permissions: RefCell<crate::permissions::PermissionStore>,
@@ -382,6 +384,8 @@ impl Shared {
             active_downloads: RefCell::default(),
             pending_downloads: RefCell::default(),
             paused: RefCell::default(),
+            ranges: RefCell::default(),
+            assembling: RefCell::default(),
             sites: RefCell::new(SitePrefsStore::load(&profile.site_prefs_file())),
             profile,
             settings: RefCell::new(settings),
@@ -923,6 +927,7 @@ impl Browser {
         if !self.shared.active_downloads.borrow().is_empty()
             || !self.shared.pending_downloads.borrow().is_empty()
             || !self.shared.paused.borrow().is_empty()
+            || !self.shared.assembling.borrow().is_empty()
         {
             return Err("Finish or cancel your downloads before restarting Bowser.".into());
         }

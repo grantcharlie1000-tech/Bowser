@@ -253,7 +253,7 @@ export function statusText(entry: Pick<DlEntry, 'state' | 'got' | 'total' | 'eta
       return speed ? `${speed}${SEP}${text}` : text;
     }
     case 'review': return 'Windows SmartScreen is checking this file. Review to keep it';
-    case 'paused': return LINUX ? 'Paused · Resumes from zero' : `Paused, ${progressText(entry.got, entry.total)}`;
+    case 'paused': return LINUX && !entry.got ? 'Paused · Resumes from zero' : `Paused, ${progressText(entry.got, entry.total)}`;
     case 'done': {
       // A finished file is what arrived unless a real size says otherwise: a total of 0 or -1 only
       // means the length was never announced (a genuinely empty file has got 0 too, and reads 0 B).

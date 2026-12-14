@@ -1,8 +1,10 @@
 use super::*;
+mod range;
 use crate::{
     chrome_host::protocol::Command,
     downloads::{Action, BUBBLE_ROWS, DownloadEvent, EngineCommand, OpState},
 };
+pub(super) use range::Assembly;
 
 // Match the desktop's MIME icon without opening or parsing the downloaded file.
 pub(super) fn file_icon(key: &crate::file_icon::IconKey) -> Option<String> {
@@ -117,14 +119,14 @@ impl Browser {
     }
 }
 
-// WebKitGTK has no suspend operation. Pause cancels the transfer. Keep only
-// the selected destination and a repeatable GET, never a form or its body.
-// On resume the same NetworkSession repeats that GET from byte zero.
+// Only repeat a GET in its original NetworkSession. Without a safe prefix
+// (e.g. no strong ETag), the transfer starts over at zero.
 pub(super) struct Paused {
     network: NetworkSession,
     url: String,
     path: std::path::PathBuf,
     restarting: Option<webkit6::Download>,
+    prefix: Option<range::Prefix>,
 }
 
 impl Shared {
@@ -165,10 +167,34 @@ impl Shared {
                         .uri()
                         .is_some_and(|uri| engine::web_url(&uri).is_some())
                 {
+                    let key = shared.pending_downloads.borrow().get(v).copied().flatten();
+                    if info.status_code() == 206 {
+                        let valid = key.is_some_and(|k| {
+                            shared.paused.borrow().get(&k).is_some_and(|entry| {
+                                entry
+                                    .prefix
+                                    .as_ref()
+                                    .is_some_and(|p| p.matches(&info, &entry.url))
+                            })
+                        });
+                        if !valid {
+                            decision.ignore();
+                            shared.restart_full(v);
+                            return true;
+                        }
+                    }
                     decision.download();
                 } else {
                     decision.ignore();
-                    shared.download_failed(v);
+                    if decision
+                        .downcast_ref::<webkit6::ResponsePolicyDecision>()
+                        .and_then(|r| r.response())
+                        .is_some_and(|r| r.status_code() == 416)
+                    {
+                        shared.restart_full(v);
+                    } else {
+                        shared.download_failed(v);
+                    }
                 }
                 true
             }
@@ -203,7 +229,37 @@ impl Shared {
                 move || shared.download_failed(&view)
             ),
         );
-        view.load_uri(url);
+        let request = resume.and_then(|key| {
+            self.paused
+                .borrow()
+                .get(&key)?
+                .prefix
+                .as_ref()?
+                .request(url)
+        });
+        if let Some(request) = request {
+            view.load_request(&request);
+        } else {
+            view.load_uri(url);
+        }
+    }
+
+    // The entity changed or the server rejected the range. Retry only once
+    // without a prefix, so a second partial response can never become a file.
+    fn restart_full(self: &Rc<Self>, view: &WebView) {
+        let key = self.pending_downloads.borrow().get(view).copied().flatten();
+        let restart = key.and_then(|key| {
+            let mut paused = self.paused.borrow_mut();
+            let entry = paused.get_mut(&key)?;
+            entry.prefix.take()?;
+            Some((entry.network.clone(), entry.url.clone()))
+        });
+        if let Some((network, url)) = restart {
+            self.pending_downloads.borrow_mut().remove(view);
+            self.download_again(&network, &url, key);
+        } else {
+            self.download_failed(view);
+        }
     }
 
     fn download_failed(&self, view: &WebView) {
@@ -252,7 +308,7 @@ impl Shared {
                 else {
                     return Err("Only HTTP and HTTPS GET downloads can be paused.");
                 };
-                let path = d.destination().ok_or(gone)?;
+                let mut path = std::path::PathBuf::from(d.destination().ok_or(gone)?.as_str());
                 if self.paused.borrow().contains_key(&key) {
                     return Ok(());
                 }
@@ -267,12 +323,18 @@ impl Shared {
                     None => self.network.clone(),
                 };
                 drop(log);
+                let previous = self.ranges.borrow_mut().get_mut(&key).and_then(|range| {
+                    path = range.path.clone();
+                    range.prefix.take()
+                });
+                let prefix = range::Prefix::capture(&d, url.as_str(), previous);
                 self.paused.borrow_mut().insert(
                     key,
                     Paused {
                         network,
                         url: url.to_string(),
-                        path: Path::new(&path).to_owned(),
+                        path,
+                        prefix,
                         restarting: None,
                     },
                 );
@@ -302,6 +364,10 @@ impl Shared {
                 self.download_again(&network, &url, Some(key));
             }
             EngineCommand::Cancel => {
+                if let Some(cancel) = self.assembling.borrow().get(&key) {
+                    cancel.cancel();
+                    return Ok(());
+                }
                 let pending = self
                     .pending_downloads
                     .borrow()
@@ -415,9 +481,26 @@ impl Shared {
                             active.remove(&key);
                             active.insert(original, d.clone());
                             drop(active);
-                            if let Some(name) = path.to_str()
-                                && path.symlink_metadata().is_err()
-                            {
+                            let partial = d.response().is_some_and(|r| r.status_code() == 206);
+                            let mut target = None;
+                            if path.symlink_metadata().is_err() {
+                                if partial {
+                                    let prefix = shared
+                                        .paused
+                                        .borrow_mut()
+                                        .get_mut(&original)
+                                        .and_then(|p| p.prefix.take());
+                                    if let Some(prefix) = prefix
+                                        && let Ok(range) = Assembly::new(path, prefix)
+                                    {
+                                        target = Some(range.tail());
+                                        shared.ranges.borrow_mut().insert(original, range);
+                                    }
+                                } else {
+                                    target = Some(path);
+                                }
+                            }
+                            if let Some(name) = target.as_deref().and_then(Path::to_str) {
                                 d.set_destination(name);
                             } else {
                                 d.cancel();
@@ -429,6 +512,7 @@ impl Shared {
                             shared.download_dir().ok().and_then(|dir| {
                                 crate::downloads::unique_path(&dir, &name, &|p| {
                                     p.symlink_metadata().is_ok()
+                                        || shared.ranges.borrow().values().any(|r| r.path == p)
                                         || shared
                                             .paused
                                             .borrow()
@@ -489,16 +573,12 @@ impl Shared {
                             .and_then(|url| engine::web_url(&url))
                             .map(String::from)
                             .unwrap_or_default();
-                        let total = download
-                            .response()
-                            .map(|r| r.content_length() as i64)
-                            .filter(|n| *n > 0)
-                            .unwrap_or(-1);
+                        let (got, total) = shared.progress(key, download);
                         let event = if shared.paused.borrow_mut().remove(&key).is_some() {
                             DownloadEvent::State {
                                 key,
                                 state: OpState::InProgress,
-                                got: 0,
+                                got,
                                 total,
                                 err: String::new(),
                                 can_resume: false,
@@ -538,19 +618,11 @@ impl Shared {
                             return;
                         }
                         last.set(now);
-                        let total = d
-                            .response()
-                            .map(|r| r.content_length() as i64)
-                            .filter(|&n| n > 0)
-                            .unwrap_or(-1);
-                        shared.download_log.borrow_mut().on_event(
-                            DownloadEvent::Progress {
-                                key,
-                                got: d.received_data_length(),
-                                total,
-                            },
-                            now,
-                        );
+                        let (got, total) = shared.progress(key, d);
+                        shared
+                            .download_log
+                            .borrow_mut()
+                            .on_event(DownloadEvent::Progress { key, got, total }, now);
                         shared.download_changed();
                     }
                 ));
@@ -570,6 +642,8 @@ impl Shared {
                     move |d| {
                         shared.active_downloads.borrow_mut().remove(&transfer.get());
                         let key = shared.pending_restart(d).unwrap_or(transfer.get());
+                        let (got, _) = shared.progress(key, d);
+                        let range = shared.ranges.borrow_mut().remove(&key);
                         let error = error.take();
                         let state = match &error {
                             Some(e) if e.matches(webkit6::DownloadError::CancelledByUser) => {
@@ -585,12 +659,21 @@ impl Shared {
                                 .get(&key)
                                 .is_some_and(|held| held.restarting.is_none())
                         {
+                            let (done, total) = {
+                                let mut paused = shared.paused.borrow_mut();
+                                let entry = paused.get_mut(&key).unwrap();
+                                entry.prefix = entry.prefix.take().filter(|p| p.detached());
+                                entry.prefix.as_ref().map_or(
+                                    (0, d.response().map_or(-1, |r| r.content_length() as i64)),
+                                    |p| (p.got, p.total),
+                                )
+                            };
                             shared.download_log.borrow_mut().on_event(
                                 DownloadEvent::State {
                                     key,
                                     state: OpState::Paused,
-                                    got: 0,
-                                    total: d.response().map_or(-1, |r| r.content_length() as i64),
+                                    got: done,
+                                    total,
                                     err: String::new(),
                                     can_resume: true,
                                 },
@@ -601,40 +684,54 @@ impl Shared {
                         }
                         shared.paused.borrow_mut().remove(&key);
                         let err = error.map(|e| e.to_string()).unwrap_or_default();
-                        let got = d.received_data_length();
-                        let total = if state == OpState::Completed {
-                            got as i64
-                        } else {
-                            -1
-                        };
-                        let mut log = shared.download_log.borrow_mut();
-                        log.on_event(
-                            DownloadEvent::State {
-                                key,
-                                state,
-                                got,
-                                total,
-                                err: err.clone(),
-                                can_resume: false,
-                            },
-                            now_ms(),
-                        );
-                        log.take_released();
-                        drop(log);
-                        shared.update_downloads();
-                        let message = match state {
-                            OpState::Completed => {
-                                format!("Saved {}", d.destination().unwrap_or_default())
-                            }
-                            OpState::Cancelled => "Download cancelled".to_owned(),
-                            _ => format!("Download failed: {err}"),
-                        };
-                        for window in shared.windows.borrow().iter() {
-                            window.message(&message)
+                        if let Some(range) = range
+                            && state == OpState::Completed
+                        {
+                            return shared.assemble(key, range, got);
                         }
+                        shared.finish_download(
+                            key,
+                            state,
+                            got,
+                            err,
+                            &d.destination().unwrap_or_default(),
+                        );
                     }
                 ));
             }
         ));
+    }
+
+    fn finish_download(&self, key: u64, state: OpState, got: u64, err: String, path: &str) {
+        let total = if state == OpState::Completed {
+            got as i64
+        } else {
+            -1
+        };
+        let mut log = self.download_log.borrow_mut();
+        log.on_event(
+            DownloadEvent::State {
+                key,
+                state,
+                got,
+                total,
+                err: err.clone(),
+                can_resume: false,
+            },
+            now_ms(),
+        );
+        log.take_released();
+        drop(log);
+        self.update_downloads();
+        let message = match state {
+            OpState::Completed => {
+                format!("Saved {path}")
+            }
+            OpState::Cancelled => "Download cancelled".to_owned(),
+            _ => format!("Download failed: {err}"),
+        };
+        for window in self.windows.borrow().iter() {
+            window.message(&message)
+        }
     }
 }
