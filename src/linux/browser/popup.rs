@@ -30,7 +30,14 @@ impl Browser {
         dialog.present();
         view.grab_focus();
     }
+    pub(super) fn passive_popup(&self) -> bool {
+        self.popup.borrow().as_ref().is_some_and(|p| {
+            p.has_css_class("bowser-passive")
+                && !self.bubble.upgrade().is_some_and(|v| v.has_focus())
+        })
+    }
     pub(super) fn close_popup(&self) {
+        self.bubble.set(None);
         self.hide_hover();
         if let Some(pop) = self.popup.take() {
             self.palette.close();
@@ -52,14 +59,32 @@ impl Browser {
         height: i32,
         handle: impl Fn(&Rc<Self>, &WebView, Command) + 'static,
     ) {
+        self.popup_at(width, height, false, handle);
+    }
+
+    pub(super) fn popup_at(
+        self: &Rc<Self>,
+        width: i32,
+        height: i32,
+        passive: bool,
+        handle: impl Fn(&Rc<Self>, &WebView, Command) + 'static,
+    ) {
         let Some(context) = &self.shared.ui else {
             return;
         };
         self.close_popup();
-        let (x, y) = self
-            .pointer()
-            .map_or((0, 0), |(_, _, x, y)| (x as i32 - width / 2, y as i32));
-        let pop = self.popup_backdrop();
+        let (x, y, pop) = if passive {
+            let pop = gtk::Overlay::new();
+            pop.add_css_class("bowser-passive");
+            pop.set_halign(gtk::Align::Start);
+            pop.set_valign(gtk::Align::Start);
+            (self.overlay.width() - width - 12, 44, pop)
+        } else {
+            let (x, y) = self
+                .pointer()
+                .map_or((0, 0), |(_, _, x, y)| (x as i32 - width / 2, y as i32));
+            (x, y, self.popup_backdrop())
+        };
         let view = context.view(
             assets::POPUP_START_URL,
             glib::clone!(
@@ -68,7 +93,7 @@ impl Browser {
                 #[weak]
                 pop,
                 move |v, cmd| {
-                    if !pop.is_visible() {
+                    if w.popup.borrow().as_ref() != Some(&pop) {
                         return;
                     }
                     match cmd {
@@ -119,8 +144,14 @@ impl Browser {
         view.add_css_class("browser-popup");
         self.position_popup(view, x, y, width, height);
         pop.add_overlay(view);
+        let passive = pop.has_css_class("bowser-passive");
+        if passive {
+            pop.set_measure_overlay(view, true);
+        }
         self.overlay.add_overlay(&pop);
         self.popup.replace(Some(pop));
-        view.grab_focus();
+        if !passive {
+            view.grab_focus();
+        }
     }
 }

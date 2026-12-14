@@ -1,5 +1,5 @@
 use super::*;
-use crate::downloads::{Ack, Action as Row, EngineCommand, Outcome};
+use crate::downloads::{Ack, Action as Row, Outcome};
 use host::downloads_page::{self as wire, Action};
 
 impl Browser {
@@ -38,13 +38,10 @@ impl Browser {
                     Ack::Removed
                 };
             }
-            Outcome::Engine {
-                key,
-                command: EngineCommand::Cancel,
-            } => {
-                let download = self.shared.active_downloads.borrow().get(&key).cloned();
-                if let Some(d) = download {
-                    d.cancel()
+            Outcome::Engine { key, command } => {
+                if let Err(e) = self.shared.transfer_command(key, command) {
+                    self.message(e);
+                    return Ack::Failed;
                 }
             }
             Outcome::OpenFile(path) => {

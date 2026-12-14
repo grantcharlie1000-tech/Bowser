@@ -84,6 +84,7 @@ struct Shared {
     check_result: Cell<&'static str>,
     restart: Cell<bool>,
     active_downloads: RefCell<HashMap<u64, webkit6::Download>>,
+    paused: RefCell<HashMap<u64, downloads::Paused>>,
     filters: RefCell<crate::blocker::webkit::Filters>,
     blocker: RefCell<crate::blocker::BlockerState>,
     permissions: RefCell<crate::permissions::PermissionStore>,
@@ -293,6 +294,7 @@ impl Shared {
             feed_dialog: glib::WeakRef::new(),
             protection_result: RefCell::default(),
             active_downloads: RefCell::default(),
+            paused: RefCell::default(),
             sites: RefCell::new(SitePrefsStore::load(&profile.site_prefs_file())),
             profile,
             settings: RefCell::new(settings),
@@ -405,6 +407,7 @@ struct Browser {
     controls: OnceCell<controls::Controls>,
     overlay: gtk::Overlay,
     popup: RefCell<Option<gtk::Overlay>>,
+    bubble: glib::WeakRef<WebView>,
     palette: commands::Palette,
     bookmark_bar: bookmark_bar::Bar,
     pages: pages::Pages,
@@ -561,6 +564,7 @@ impl Browser {
             controls: OnceCell::new(),
             overlay,
             popup: RefCell::default(),
+            bubble: Default::default(),
             palette: commands::Palette::default(),
             bookmark_bar: bookmark_bar::Bar::default(),
             pages: pages::Pages::default(),
@@ -955,6 +959,9 @@ impl Browser {
     }
 
     fn switch(self: &Rc<Self>) {
+        if self.passive_popup() {
+            self.close_popup();
+        }
         self.end_drop();
         self.hide_hover();
         self.selected.borrow_mut().clear();

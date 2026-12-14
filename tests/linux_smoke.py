@@ -123,6 +123,20 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")
             body = b"window.tracked = true"
+        elif page == "/slow":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="slow.txt"')
+            self.send_header("Content-Length", str(96 * 8192))
+            self.end_headers()
+            try:
+                for n in range(96):
+                    self.wfile.write(bytes([n]) * 8192)
+                    self.wfile.flush()
+                    time.sleep(0.07)
+            except ConnectionError:
+                pass
+            return
         elif page == "/download":
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -476,6 +490,43 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
+def downloads_test(root, base):
+    data = root / "Transfers"
+    data.mkdir()
+    downloads = data / "Files"
+    downloads.mkdir()
+    prefs = data / "settings.txt"
+    prefs.write_text(f"download_dir={downloads}\n")
+    history = data / "downloads.txt"
+    file = downloads / "slow.txt"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        accessible("Menu", "combo box")
+        visit(base + "/slow")
+        accessible("Pause slow.txt")
+        # A passive progress bubble must leave keyboard shortcuts available.
+        key("ctrl+l")
+        key("Escape")
+        press_control(re.compile(r"Downloads, 1 download in progress.*"), "combo box")
+        press_control("Pause slow.txt")
+        until(lambda: "\tpaused\t" in history.read_text(), "paused state")
+        assert not file.exists()
+        file.write_bytes(b"keep this file")
+        press_control("Resume slow.txt")
+        time.sleep(0.5)
+        assert file.read_bytes() == b"keep this file" and "\tpaused\t" in history.read_text()
+        file.rename(downloads / "mine.txt")
+        press_control("Resume slow.txt")
+        until(lambda: "\tdone\t" in history.read_text(), "completed transfer")
+        assert file.read_bytes() == b"".join(bytes([i]) * 8192 for i in range(96))
+        assert history.read_text().count(base + "/slow") == 1
+        press_control("Full download history Ctrl+J")
+        window(proc, "Downloads")
+        accessible("Remove from list slow.txt")
+        key("ctrl+shift+w")
+    print("Download progress, pause, collision, restart and history passed", flush=True)
 
 
 def bookmark_details_test(root, base):
@@ -1071,6 +1122,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            downloads_test(Path(temp), url)
             bookmark_details_test(Path(temp), url)
             app_test(Path(temp), url)
             cycling_test(Path(temp), url)

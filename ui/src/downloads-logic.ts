@@ -2,6 +2,7 @@
 // bubble page, downloads page snapshot), Chrome-style byte, speed and time-left words, the status
 // line per state, file kinds, which actions a row offers, the toolbar ring and the row patch
 // plan. No DOM here; test/downloads.mjs covers all of it.
+import { LINUX } from './platform';
 import { MAX_ID, type DlButtonMsg } from './protocol';
 import { dayHeading as historyDayHeading, matchRanges } from './history-page-logic';
 
@@ -252,7 +253,7 @@ export function statusText(entry: Pick<DlEntry, 'state' | 'got' | 'total' | 'eta
       return speed ? `${speed}${SEP}${text}` : text;
     }
     case 'review': return 'Windows SmartScreen is checking this file. Review to keep it';
-    case 'paused': return `Paused, ${progressText(entry.got, entry.total)}`;
+    case 'paused': return LINUX ? 'Paused · Resumes from zero' : `Paused, ${progressText(entry.got, entry.total)}`;
     case 'done': {
       // A finished file is what arrived unless a real size says otherwise: a total of 0 or -1 only
       // means the length was never announced (a genuinely empty file has got 0 too, and reads 0 B).
@@ -358,7 +359,7 @@ export function actionsFor(entry: Pick<DlEntry, 'state' | 'resume' | 'url'>): { 
   const linked = entry.url !== '';
   const copy: DlAction[] = linked ? ['copy'] : [];
   switch (entry.state) {
-    case 'active': return { primary: ['pause', 'cancel'], secondary: copy };
+    case 'active': return { primary: LINUX && !linked ? ['cancel'] : ['pause', 'cancel'], secondary: copy };
     // Keep or Delete happens in WebView2's own flyout; Cancel deletes it from here too.
     case 'review': return { primary: ['review', 'cancel'], secondary: copy };
     case 'paused': return { primary: ['resume', 'cancel'], secondary: copy };

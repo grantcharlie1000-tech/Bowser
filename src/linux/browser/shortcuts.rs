@@ -104,7 +104,7 @@ impl Browser {
             self.close_popup();
             return Propagation::Stop;
         }
-        if self.popup.borrow().is_some() {
+        if self.popup.borrow().is_some() && !self.passive_popup() {
             return Propagation::Proceed;
         }
         if k == K::Escape && self.close_focused_panel() {
