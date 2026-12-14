@@ -1,5 +1,7 @@
 # Releasing Bowser and moving the stable pin
 
+This process covers Windows. Use the [Linux release steps](releasing-linux.md) for the separate Linux channel.
+
 A release takes three clicks. Run the **Prepare Bowser release** workflow,
 merge the version-bump PR it opens, then merge the stable pin PR that the
 release opens. Every

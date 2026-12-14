@@ -61,7 +61,8 @@ def main():
                         "--prefix", "/usr", "--destdir", stage], check=True)
         docs = stage / "usr/share/doc/bowser"
         docs.mkdir(parents=True)
-        shutil.copyfile(ROOT / "docs/linux.md", docs / "linux.md")
+        for name in ("linux.md", "releasing-linux.md"):
+            shutil.copyfile(ROOT / "docs" / name, docs / name)
         control = stage / "DEBIAN"
         control.mkdir()
         (control / "control").write_text(f"""Package: bowser
@@ -90,7 +91,7 @@ Description: Bowser experimental web browser
             return info
 
         bundle.add(executable, f"{folder}/bowser", filter=metadata)
-        for path in ["tools/install-linux.py", "packaging/linux/bowser.desktop", "icons/bowser.png", "docs/linux.md"]:
+        for path in ["tools/install-linux.py", "packaging/linux/bowser.desktop", "icons/bowser.png", "docs/linux.md", "docs/releasing-linux.md"]:
             bundle.add(ROOT / path, f"{folder}/{path}", filter=metadata)
     sums = []
     for path in (package, archive, executable, record):

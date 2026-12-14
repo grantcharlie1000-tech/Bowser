@@ -1,5 +1,7 @@
 # Browser extensions
 
+For Linux installation, supported APIs and limits, see [Extensions on Linux](linux.md#extensions). This document covers WebView2 on Windows.
+
 ## Current unreleased Store checkpoint (2026-10-18)
 
 Store work remains on its draft branch, not a released compatibility promise. A verified current
