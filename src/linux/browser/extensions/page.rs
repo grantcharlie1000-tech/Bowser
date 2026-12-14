@@ -192,6 +192,7 @@ impl Runtime {
             .network_session(&network)
             .user_content_manager(&manager)
             .build();
+        crate::linux::engine::attach_accessibility(&view);
         self.bind(&manager, &view, p, None);
         if let Some(prefs) = WebViewExt::settings(&view) {
             prefs.set_allow_file_access_from_file_urls(false);

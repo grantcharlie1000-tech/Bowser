@@ -84,6 +84,7 @@ impl Context {
             .network_session(&self.session)
             .user_content_manager(&manager)
             .build();
+        super::engine::attach_accessibility(&view);
         view.set_background_color(&gtk::gdk::RGBA::TRANSPARENT);
         let weak = view.downgrade();
         manager.connect_script_message_received(Some("bowser"), move |_, value| {

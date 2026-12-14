@@ -45,11 +45,25 @@ pub fn web_url(text: &str) -> Option<Url> {
     })
 }
 
+pub(super) fn attach_accessibility(view: &WebView) {
+    // Before GTK 4.18, WebKit's remote document only joins the accessibility
+    // tree if the parent AT context is already realised. Notify GTK of the
+    // focus state as soon as the view has a root, preserving the tab order.
+    if webkit6::gtk::minor_version() < 18 {
+        view.connect_realize(|v| {
+            let focusable = v.is_focusable();
+            v.set_focusable(!focusable);
+            v.set_focusable(focusable);
+        });
+    }
+}
+
 pub fn restrict(
     view: &WebView,
     initial_file: Option<String>,
     open: impl Fn(&WebView, Url, bool) + 'static,
 ) {
+    attach_accessibility(view);
     // Only the file the user launched can be read. Website links cannot open local files.
     let initial_file = std::cell::Cell::new(initial_file);
     view.connect_decide_policy(move |view, decision, kind| {
