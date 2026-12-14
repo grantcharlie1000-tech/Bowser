@@ -467,7 +467,11 @@ code { font: 500 0.88em/1.4 var(--mono); padding: 0.1em 0.35em; border-radius: 6
 
 /* Download page */
 .dl-head .hero-mark { margin-bottom: 0; }
-.dl-head .btn { margin-top: 12px; }
+.platform-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.dl-head .platform-actions { margin-top: 12px; }
+.dl-head .dl-platform { font-size: 16px; }
+#linux code { overflow-wrap: anywhere; }
+#linux pre { white-space: pre-wrap; line-height: 1.6; margin-block: 12px; }
 .dl-meta { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 32px; margin: 8px 0 0; }
 .dl-meta div { display: flex; gap: 8px; font-size: 15px; }
 .dl-meta dt { color: var(--muted); }
@@ -598,4 +602,10 @@ code { font: 500 0.88em/1.4 var(--mono); padding: 0.1em 0.35em; border-radius: 6
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+}
+
+@media (max-width: 380px) {
+  .nav-in { gap: 6px; }
+  .nav-end .btn { margin-left: 0; padding-inline: 12px; }
+  .nav-end .btn svg { display: none; }
 }

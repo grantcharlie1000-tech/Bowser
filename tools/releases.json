@@ -1,5 +1,19 @@
 [
  {
+  "tag": "linux-v0.0.43-4",
+  "date": "2026-12-14",
+  "prs": [],
+  "body": "Revision 4 fixes area screenshots on GTK 4.24. Bowser for Linux uses the shared Bowser interface with GTK 4 and WebKitGTK 6.0.\n\nOn CachyOS or Arch Linux, download the `.pkg.tar.zst` and its matching `.sha256` file. Follow the [pacman installation steps](https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md#cachyos-and-arch-linux).\n\n- Manage tabs, groups, workspaces, split views, sidebar apps and shortcuts.\n- Use reader view, translation, picture in picture, feeds, notes and screenshots. Search for `ocr` in Quick Commands to read visible text with local Tesseract.\n- Manage saved logins and cards with your desktop keyring. Use encrypted profile backups to move your data.\n- Review extension permissions and run supported extensions, including Bowser Shield.\n- Turn on automatic updates at `bowser://settings/updates`. Updates are off by default.\n\nDownload the Debian package and its matching checksum, or use the tar archive for a user install. Verify the checksum before installation. The executable without a suffix is the updater asset.\n\nSee the [Linux guide](https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md) for dependencies, installation and platform differences. Extension API coverage and media playback depend on WebKitGTK and the installed system libraries. This release uses a separate Linux update channel.\n",
+  "exe": false
+ },
+ {
+  "tag": "linux-v0.0.43-3",
+  "date": "2026-12-14",
+  "prs": [],
+  "body": "Bowser for Linux uses the shared Bowser interface with GTK 4 and WebKitGTK 6.0.\n\n- Manage tabs, groups, workspaces, split views, sidebar apps and shortcuts.\n- Use reader view, translation, picture in picture, feeds, notes and screenshots. Search for `ocr` in Quick Commands to read visible text with local Tesseract.\n- Manage saved logins and cards with your desktop keyring. Use encrypted profile backups to move your data.\n- Review extension permissions and run supported extensions, including Bowser Shield.\n- Turn on automatic updates at `bowser://settings/updates`. Updates are off by default.\n\nOn CachyOS or Arch Linux, download the `.pkg.tar.zst` and its `.sha256` file. In your download folder, verify and install the package.\n\n```sh\nsha256sum -c bowser-0.0.43-3-x86_64.pkg.tar.zst.sha256 && sudo pacman -U ./bowser-0.0.43-3-x86_64.pkg.tar.zst\n```\n\nFor other distributions, download the Debian package and its matching checksum, or use the tar archive for a user install. Verify the checksum before installation. The executable without a suffix is the updater asset.\n\nSee the [Linux guide](https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md) for dependencies, installation and platform differences. Extension API coverage and media playback depend on WebKitGTK and the installed system libraries. This release uses a separate Linux update channel.\n",
+  "exe": false
+ },
+ {
   "tag": "v0.0.43",
   "date": "2026-11-27",
   "prs": [

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Bowser — the small, fast browser for Windows</title>
-<meta name="description" content="Bowser is a small, open-source browser for 64-bit Windows. It blocks ads and trackers from the first launch, keeps private tabs private, and runs your Chrome extensions.">
+<title>Bowser — the small, fast browser for Windows and Linux</title>
+<meta name="description" content="Bowser is a small, open-source browser for Windows and Linux. It blocks ads and trackers from the first launch, keeps private tabs private, and runs supported Chrome extensions.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" href="img/bowser-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -66,15 +66,16 @@
 <main id="top">
   <section class="hero wrap">
     <svg class="hero-mark" width="64" height="64" aria-hidden="true"><use href="#bone"/></svg>
-    <h1>The small, fast browser for Windows</h1>
-    <p class="hero-lede">Bowser is open source, blocks ads and trackers from the first launch, keeps private tabs private, and runs your Chrome extensions.</p>
+    <h1>The small, fast browser for Windows and Linux</h1>
+    <p class="hero-lede">Bowser is open source, blocks ads and trackers from the first launch, keeps private tabs private, and runs supported Chrome extensions.</p>
     <div class="hero-actions">
       <a class="btn btn-blue btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser/releases/latest/download/Bowser.exe" download="Bowser.exe"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows</a>
+      <a class="btn btn-soft btn-lg" href="download.html#linux"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Linux</a>
       <a class="btn btn-soft btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser"><svg width="20" height="20" aria-hidden="true"><use href="#i-github"/></svg>View on GitHub</a>
     </div>
     <ul class="hero-meta" aria-label="At a glance">
       <li>Windows 10 and 11, 64-bit</li>
-      <li>About 10 MB</li>
+      <li>Linux, x86-64</li>
       <li>Free and open source</li>
     </ul>
     <div class="shot shot-hero">
@@ -165,7 +166,7 @@
         <a class="btn btn-soft" href="https://github.com/grantcharlie1000-tech/Bowser#search-and-local-data">Where your data lives<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
       <div class="scene-text" data-switch-scene>
-        <p>One native window, written in Rust, on the WebView2 runtime that Windows already shares and Microsoft keeps patched. The download is about 10 MB.</p>
+        <p>Bowser is written in Rust. It uses WebView2 on Windows and WebKitGTK on Linux.</p>
         <a class="btn btn-soft" href="https://github.com/grantcharlie1000-tech/Bowser#build-and-run">Build it yourself<svg width="16" height="16" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       </div>
     </div>
@@ -176,8 +177,11 @@
       <svg class="cta-mark" width="64" height="64" aria-hidden="true"><use href="#bone"/></svg>
       <h2>Ready when you are</h2>
       <p>Download Bowser, import your bookmarks, and give it a week.</p>
-      <a class="btn btn-blue btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser/releases/latest/download/Bowser.exe" download="Bowser.exe"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows</a>
-      <p class="cta-note">Needs the WebView2 Runtime, which current Microsoft Edge already includes. <a href="download.html">Requirements and install steps</a></p>
+      <div class="platform-actions">
+        <a class="btn btn-blue btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser/releases/latest/download/Bowser.exe" download="Bowser.exe"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows</a>
+        <a class="btn btn-soft btn-lg" href="download.html#linux"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Linux</a>
+      </div>
+      <p class="cta-note"><a href="download.html">Requirements and install steps</a></p>
     </div>
   </section>
 
@@ -191,11 +195,11 @@
       </details>
       <details>
         <summary>Which Chrome extensions work?<svg width="18" height="18" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-        <p>Install them from the Chrome Web Store or Edge Add-ons, from a .crx file, or from an unpacked folder. WebView2 runs only part of Chrome&rsquo;s extension system, so a few extensions won&rsquo;t work. Extensions don&rsquo;t run in private tabs.</p>
+        <p>Install them from the Chrome Web Store or Edge Add-ons, from a .crx file, or from an unpacked folder. Support varies between WebView2 on Windows and WebKitGTK on Linux. Extensions don&rsquo;t run in private tabs.</p>
       </details>
       <details>
         <summary>What do I need to run it?<svg width="18" height="18" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-        <p>64-bit Windows 10 or 11 with the Evergreen <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section">WebView2 Runtime</a>. Current Microsoft Edge already includes it, and Microsoft keeps it patched.</p>
+        <p>64-bit Windows 10 or 11 with the Evergreen <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section">WebView2 Runtime</a>. Current Microsoft Edge already includes it. For x86-64 Linux, see the <a href="download.html#linux">Linux packages and requirements</a>.</p>
       </details>
       <details>
         <summary>Why does Windows warn me when I open it?<svg width="18" height="18" aria-hidden="true"><use href="#i-chev"/></svg></summary>

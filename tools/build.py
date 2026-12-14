@@ -12,11 +12,11 @@ REPO = 'grantcharlie1000-tech/Bowser'
 
 PAGES = {
     # file: (title, description, active nav key)
-    'index': ('Bowser — the small, fast browser for Windows',
-              'Bowser is a small, open-source browser for 64-bit Windows. It blocks ads and trackers from the first launch, keeps private tabs private, and runs your Chrome extensions.', None),
+    'index': ('Bowser — the small, fast browser for Windows and Linux',
+              'Bowser is a small, open-source browser for Windows and Linux. It blocks ads and trackers from the first launch, keeps private tabs private, and runs supported Chrome extensions.', None),
     'features': ('Features — Bowser', 'Everything Bowser does: tabs and layouts, split view, command palette, reader view, notes, profiles, passwords, extensions and more.', 'features'),
     'privacy': ('Privacy — Bowser', 'What Bowser blocks, what it keeps on your PC, and exactly what it sends over the network.', 'privacy'),
-    'download': ('Download Bowser for Windows', 'Download Bowser for 64-bit Windows 10 and 11. About 10 MB, free and open source.', 'download'),
+    'download': ('Download Bowser for Windows and Linux', 'Get Bowser for Windows 10 and 11 or x86-64 Linux. Choose the Windows installer, CachyOS / Arch package, Debian package or Linux archive.', 'download'),
     'releases': ('Release notes — Bowser', 'What changed in each Bowser release.', 'releases'),
     'help': ('Help — Bowser', 'Keyboard shortcuts, answers to common questions, and fixes for common problems with Bowser.', 'help'),
 }
@@ -34,8 +34,10 @@ def refresh_releases():
     out = []
     for i, r in enumerate(rel):
         prs = []
-        if i + 1 < len(rel):
-            cmp = json.loads(subprocess.run(['gh', 'api', f'repos/{REPO}/compare/{rel[i+1]["tag_name"]}...{r["tag_name"]}',
+        linux = r['tag_name'].startswith('linux-v')
+        previous = next((other for other in rel[i + 1:] if other['tag_name'].startswith('linux-v') == linux), None)
+        if previous:
+            cmp = json.loads(subprocess.run(['gh', 'api', f'repos/{REPO}/compare/{previous["tag_name"]}...{r["tag_name"]}',
                                              '--jq', '{c:[.commits[].commit.message]}'], capture_output=True, text=True, check=True).stdout)
             for m in cmp['c']:
                 mm = re.match(r'Merge pull request #(\d+) from \S+\n\n(.+)', m)
@@ -89,7 +91,7 @@ def releases_body():
     return f'''<main id="top">
   <section class="page-head wrap">
     <h1>Release notes</h1>
-    <p>What changed in each Bowser release. Every build is on <a href="https://github.com/{REPO}/releases">GitHub</a>, and installed copies update themselves to the stable one.</p>
+    <p>What changed in each Bowser release. Every build is on <a href="https://github.com/{REPO}/releases">GitHub</a>, with separate downloads for Windows and Linux.</p>
   </section>
   <section class="releases wrap">
 {chr(10).join(items)}
@@ -104,6 +106,11 @@ def fill_download(body):
     rel = {r['tag']: r for r in json.load(open(os.path.join(ROOT, 'tools', 'releases.json')))}
     date = rel.get(pin['tag'], {}).get('date')
     when = __import__('datetime').date.fromisoformat(date).strftime('%-d %B %Y') if date else ''
+    linux = json.load(open(os.path.join(ROOT, 'tools', 'linux-x86_64.json')))
+    build = f"{linux['version']}-{linux['revision']}"
+    if not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+-[0-9]+', build) or linux['platform'] != 'linux-x86_64':
+        raise ValueError('Invalid Linux version or platform')
+    body = body.replace('{{linux_build}}', build).replace('{{linux_url}}', f'https://github.com/{REPO}/releases/download/linux-v{build}')
     return (body.replace('{{version}}', html.escape(pin['version'])).replace('{{sha}}', html.escape(pin['sha256']))
             .replace('{{size}}', f"{pin['bytes'] / 1_000_000:.1f} MB").replace('{{date}}', when))
 

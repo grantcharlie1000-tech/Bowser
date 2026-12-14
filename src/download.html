@@ -2,8 +2,12 @@
   <section class="page-head wrap dl-head">
     <svg class="hero-mark" width="64" height="64" aria-hidden="true"><use href="#bone"/></svg>
     <h1>Download Bowser</h1>
-    <p>For 64-bit Windows 10 and 11. Free and open source.</p>
-    <a class="btn btn-blue btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser/releases/latest/download/Bowser.exe" download="Bowser.exe"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download Bowser.exe</a>
+    <p>Free and open source for Windows and Linux.</p>
+    <div class="platform-actions">
+      <a class="btn btn-blue btn-lg" href="https://github.com/grantcharlie1000-tech/Bowser/releases/latest/download/Bowser.exe" download="Bowser.exe"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Windows</a>
+      <a class="btn btn-soft btn-lg" href="#linux"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Download for Linux</a>
+    </div>
+    <p class="dl-platform">Bowser.exe · Windows 10 and 11, 64-bit · <a href="#install">Install steps</a></p>
     <dl class="dl-meta">
       <div><dt>Version</dt><dd><a href="releases.html">{{version}}</a></dd></div>
       <div><dt>Size</dt><dd>{{size}}</dd></div>
@@ -16,9 +20,32 @@
     </div>
   </section>
 
+  <section class="doc wrap" id="linux" aria-labelledby="linux-title">
+    <div class="sec-head">
+      <h2 id="linux-title">Bowser for Linux</h2>
+      <p>Version {{linux_build}} · x86-64</p>
+      <div class="platform-actions">
+        <a class="btn btn-blue btn-lg" href="{{linux_url}}/bowser-{{linux_build}}-x86_64.pkg.tar.zst"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>CachyOS / Arch Linux</a>
+        <a class="btn btn-soft btn-lg" href="{{linux_url}}/bowser_{{linux_build}}_amd64.deb"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Debian / Ubuntu (.deb)</a>
+        <a class="btn btn-soft btn-lg" href="{{linux_url}}/bowser-{{linux_build}}-linux-x86_64.tar.gz"><svg width="20" height="20" aria-hidden="true"><use href="#i-download"/></svg>Linux archive (.tar.gz)</a>
+      </div>
+    </div>
+    <ul class="points">
+      <li><b>CachyOS and Arch Linux.</b> Download the package and its <a href="{{linux_url}}/bowser-{{linux_build}}-x86_64.pkg.tar.zst.sha256">SHA-256 checksum</a>. In your download folder, verify the file and install it with pacman.
+        <pre><code>sha256sum -c bowser-{{linux_build}}-x86_64.pkg.tar.zst.sha256 &amp;&amp;
+sudo pacman -U ./bowser-{{linux_build}}-x86_64.pkg.tar.zst</code></pre>
+        Open Bowser from the application menu. For saved passwords and cards, unlock your desktop keyring.
+      </li>
+      <li><b>Debian 13 or Ubuntu 24.04 and newer.</b> In your download folder, run <code>sudo apt install ./bowser_{{linux_build}}_amd64.deb</code> and open Bowser from the application menu.</li>
+      <li><b>Other x86-64 Linux systems.</b> The archive needs glibc 2.39 or newer, GTK 4 and WebKitGTK 6.0. Follow the <a href="https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md#install-a-linux-release">Linux installation guide</a> for dependencies and setup.</li>
+      <li><b>Debian and archive checksums.</b> Compare your file’s SHA-256 with the <a href="{{linux_url}}/SHA256SUMS-linux-x86_64">Linux checksums</a>. See the <a href="https://github.com/grantcharlie1000-tech/Bowser/releases/tag/linux-v{{linux_build}}">Linux release notes</a>.</li>
+      <li><b>Updates.</b> Automatic updates are off by default. Turn them on in Settings → About → Updates.</li>
+    </ul>
+  </section>
+
   <section class="doc wrap" id="install">
     <div class="sec-head">
-      <h2>Install in three steps</h2>
+      <h2>Install on Windows</h2>
     </div>
     <ol class="steps">
       <li>
@@ -38,7 +65,7 @@
 
   <section class="doc wrap" id="requirements">
     <div class="sec-head">
-      <h2>What you need</h2>
+      <h2>Windows requirements</h2>
     </div>
     <ul class="points">
       <li><b>64-bit Windows 10 or 11.</b></li>
@@ -49,7 +76,7 @@
 
   <section class="doc wrap" id="updates">
     <div class="sec-head">
-      <h2>Staying up to date</h2>
+      <h2>Windows updates</h2>
     </div>
     <ul class="points">
       <li><b>Automatic.</b> About a minute after Bowser starts, and then at most once an hour, it checks the stable version pinned in the repository.</li>
