@@ -348,12 +348,16 @@ def agent_test(root, base):
     print("Agent commands, restart and isolated web storage passed", flush=True)
 
 
-def xdo(*args):
-    # Xvfb can reset when the previous window closes. Retry only a failed
-    # connection, before xdotool has had a chance to send any input.
+def xdo(*args, ignore_closed=False):
+    # A transient window can disappear while X11 lists windows or reads
+    # a title. Retry the search, never replay a key or click.
     for attempt in range(4):
         result = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=8)
-        if "Failed creating new xdo instance" not in result.stderr or attempt == 3:
+        closed = "BadWindow" in result.stderr
+        if closed and ignore_closed:
+            return ""
+        retry = "Failed creating new xdo instance" in result.stderr or (closed and args[0] == "search")
+        if not retry or attempt == 3:
             if result.returncode and not (args[0] == "search" and result.returncode == 1 and not result.stderr):
                 raise AssertionError(f"xdotool {args[0]} failed: {result.stderr.strip()}")
             return result.stdout.strip()
@@ -364,7 +368,7 @@ def window(proc, title):
     def find():
         assert proc.poll() is None, f"Browser stopped with code {proc.returncode}"
         for wid in xdo("search", "--onlyvisible", "--pid", str(proc.pid)).splitlines():
-            if title in xdo("getwindowname", wid):
+            if title in xdo("getwindowname", wid, ignore_closed=True):
                 return wid
 
     wid = until(find, title)
