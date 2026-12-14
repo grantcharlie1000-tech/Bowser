@@ -64,6 +64,8 @@ impl Chrome {
         let label = gtk::Label::builder()
             .hexpand(true)
             .margin_start(8)
+            // Let the sidebar set the width even when a long title is transparent.
+            .max_width_chars(0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         window

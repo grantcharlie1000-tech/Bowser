@@ -186,6 +186,12 @@ class Pages(http.server.BaseHTTPRequestHandler):
                 });
                 document.title = 'Canvas ready';
                 </script>"""
+        elif page == "/caption":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<title>A long page title must never push window controls over website content</title>
+                <button style="position:fixed;top:0;left:0;width:100%;height:56px"
+                    onclick="document.title='Page received click'">Click near the sidebar</button>"""
         elif page == "/zoom":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -1723,6 +1729,23 @@ def presets_test(root, base):
     print("Layout presets preserve the starting layout across restarts", flush=True)
 
 
+def caption_test(root, base):
+    for side, title, edge, close in (("vertical", "false", 215, 166), ("vertical-right", "true", 945, 1136)):
+        data = root / f"Caption {side}"
+        data.mkdir()
+        (data / "settings.txt").write_text(
+            f"tab_layout={side}\nsidebar_width=180\nsidebar_collapsed=false\nshow_title_bar={title}\n"
+        )
+        with start("--data-dir", data, base + "/caption") as proc:
+            window(proc, "A long page title")
+            until(lambda: accessible("Address and search bar", "entry")[1] > 50, "vertical toolbar")
+            until(lambda: accessible("Click near the sidebar", "button")[1] < 50, "page beside the toolbar")
+            xdo("mousemove", str(edge), "24", "click", "1")
+            window(proc, "Page received click")
+            xdo("mousemove", str(close), "24", "click", "1")
+    print("Page and window buttons with narrow left and right sidebars passed", flush=True)
+
+
 def layout_test(root, base):
     data = root / "Compact sidebar"
     data.mkdir()
@@ -2038,6 +2061,7 @@ if __name__ == "__main__":
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)
             presets_test(Path(temp), url)
+            caption_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
             transfer_test(Path(temp), url)
