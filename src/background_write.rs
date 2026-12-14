@@ -9,11 +9,13 @@
 
 use std::{
     collections::HashMap,
-    fs::{self, File},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, OnceLock},
 };
+
+#[cfg(windows)]
+use std::{fs::{self, File}, io::Write};
 
 struct Shared {
     pending: Mutex<HashMap<PathBuf, Vec<u8>>>,
@@ -102,19 +104,27 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if crate::productivity::file_holds(path, bytes) {
         return Ok(());
     }
-    let mut temp = path.as_os_str().to_owned();
-    temp.push(".tmp");
-    let temp = PathBuf::from(temp);
-    let mut file = File::create(&temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temp, path)
+    #[cfg(target_os = "linux")]
+    {
+        crate::productivity::atomic_write(path, bytes)
+    }
+    #[cfg(windows)]
+    {
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
+        let temp = PathBuf::from(temp);
+        let mut file = File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temp, path)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn temp_file(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bowser-background-write-{}-{name}", std::process::id()));

@@ -1240,15 +1240,35 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// [`atomic_write`]; `write_through` also flushes the rename itself, a second flush for files where
 /// losing the latest write to a crash is acceptable but tearing is not.
 fn atomic_write_with(path: &Path, bytes: &[u8], write_through: bool) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
-    let temp = path.with_extension("tmp");
-    let mut file = fs::File::create(&temp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let temp = parent.join(format!(".bowser-{}.tmp", crate::session::new_slot_id()));
+        let mut file = fs::OpenOptions::new().write(true).mode(0o600).create_new(true).open(&temp)?;
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, path)?;
+            if write_through {
+                fs::File::open(parent)?.sync_all()?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
     #[cfg(windows)]
     {
+        let temp = path.with_extension("tmp");
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Storage::FileSystem::{
             MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
@@ -1267,13 +1287,8 @@ fn atomic_write_with(path: &Path, bytes: &[u8], write_through: bool) -> std::io:
                 flags,
             )?;
         }
+        Ok(())
     }
-    #[cfg(not(windows))]
-    {
-        let _ = write_through;
-        fs::rename(&temp, path)?;
-    }
-    Ok(())
 }
 
 fn valid_http_url(url: &str) -> Option<String> {
@@ -1294,6 +1309,27 @@ fn valid_http_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn profile_writes_leave_existing_temp_names_and_symlink_targets_untouched() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("atomic-{}", crate::session::new_slot_id()));
+        fs::create_dir(&dir).unwrap();
+        let keep = dir.join("unrelated");
+        let path = dir.join("history.txt");
+        fs::write(&keep, b"keep").unwrap();
+        symlink(&keep, dir.join("history.tmp")).unwrap();
+        symlink(&keep, dir.join("history.txt.tmp")).unwrap();
+        symlink(&keep, &path).unwrap();
+        atomic_write(&path, b"first").unwrap();
+        crate::background_write::write_now(&path, b"second").unwrap();
+        assert_eq!(fs::read(&keep).unwrap(), b"keep");
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// The search before it ran in place: copy every entry, sort, lowercase each one.
     fn search_entries_by_copy(mut entries: Vec<HistoryEntry>, query: &str, limit: usize) -> Vec<HistoryEntry> {
