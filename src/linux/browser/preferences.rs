@@ -267,6 +267,10 @@ impl Browser {
                 w.tab_zoom.borrow_mut().clear();
             }
             w.pages.start.take();
+            w.hide_hover();
+            if !w.shared.settings.borrow().tab_preview_images {
+                w.hover.clear_images();
+            }
             w.panel_layout();
             w.refresh_controls();
             if let Some(view) = w.stack.visible_child().and_downcast::<WebView>()

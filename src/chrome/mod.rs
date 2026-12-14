@@ -1,5 +1,4 @@
 pub mod group_ui;
-#[cfg(windows)]
 pub mod island_menu;
 pub mod layout;
 pub mod motion;

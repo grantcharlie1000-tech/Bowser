@@ -31,6 +31,7 @@ impl Browser {
         view.grab_focus();
     }
     pub(super) fn close_popup(&self) {
+        self.hide_hover();
         if let Some(pop) = self.popup.take() {
             self.palette.close();
             self.overlay.remove_overlay(&pop)

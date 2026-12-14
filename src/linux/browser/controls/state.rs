@@ -222,7 +222,7 @@ impl Browser {
                             private: m.private.contains(&id),
                             loading,
                             muted: v.is_some_and(|v| v.is_muted()),
-                            marker: None,
+                            marker: self.hover.marker(id, group.as_ref()),
                             group: group
                                 .as_ref()
                                 .map(|key| host::row_group(key, m.preferences())),

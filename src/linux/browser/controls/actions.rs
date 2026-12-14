@@ -25,6 +25,25 @@ impl Browser {
         let Some(c) = self.controls.get() else { return };
         if matches!(
             cmd,
+            Command::Tip { .. } | Command::TipOff | Command::Hover(_)
+        ) {
+            if let Some(s) = c.surface(kind) {
+                self.hover_command(&s.view, cmd);
+            }
+            return;
+        }
+        if matches!(
+            cmd,
+            Command::TabDrag(_)
+                | Command::Split(_)
+                | Command::Tab { .. }
+                | Command::Open(_)
+                | Command::Focus(true)
+        ) {
+            self.hide_hover();
+        }
+        if matches!(
+            cmd,
             Command::Open(_) | Command::Focus(true) | Command::Nav(_) | Command::Tab { .. }
         ) {
             self.close_popup();

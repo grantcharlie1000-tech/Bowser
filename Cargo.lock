@@ -33,8 +33,10 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "bowser"
 version = "0.0.43"
 dependencies = [
+ "cc",
  "ed25519-compact",
  "fs2",
+ "pkg-config",
  "proptest",
  "psl",
  "ring",

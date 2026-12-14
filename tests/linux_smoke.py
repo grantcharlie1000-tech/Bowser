@@ -233,7 +233,9 @@ def accessible(name, role=None, visible=True):
         if not node or depth > 30:
             return
         try:
-            if node.get_name() == name and (not role or node.get_role_name() == role):
+            label = node.get_name() or ""
+            matches = name.fullmatch(label) if isinstance(name, re.Pattern) else label == name
+            if matches and (not role or node.get_role_name() == role):
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
                     return rect.x + rect.width // 2, rect.y + rect.height // 2
@@ -444,6 +446,37 @@ def drag(x, y, dx, dy):
         xdo("mouseup", "1")
 
 
+def hover_test(root, base):
+    data = root / "Tab groups"
+    data.mkdir()
+    session = data / "session.txt"
+    session.write_text(
+        f"bowser-session 2\nactive 0\ntab\t0\t{base}/tile1\tPanel 1\ngroup\t1\n"
+        f"tab\t0\t{base}/tile2\tPanel 2\ngroup\t1\ntabgroup\t1\t2\t0\tColour pages\n"
+    )
+    with start("--data-dir", data) as proc:
+        window(proc, "Panel 1 ")
+        accessible("Colour pages", "button")
+        xdo("mousemove", "14", "70")
+        press_control("Group name", "entry")
+        key("ctrl+a")
+        xdo("type", "--delay", "15", "--", "Sample group")
+        press_control("Blue", "toggle button")
+        press_control("Panel 2", "list item")
+        window(proc, "Panel 2 ")
+        xdo("mousemove", "131", "70")
+        accessible(re.compile(r"Web process memory [0-9.]+ [MG]B"))
+        key("alt+F4")
+    assert "tabgroup\t1\t5\t0\tSample group" in session.read_text()
+    assert not list(data.glob("WebProcess-*")), "Web process library still present after shutdown"
+    with start("--data-dir", data) as proc:
+        window(proc, "Panel 2 ")
+        accessible("Sample group", "button")
+        key("alt+F4")
+    assert not list(data.glob("WebProcess-*"))
+    print("Tab group editor, colour, member selection, process memory and cleanup passed", flush=True)
+
+
 def tiling_test(root, base):
     data = root / "Pane restore"
     data.mkdir()
@@ -642,6 +675,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            hover_test(Path(temp), url)
             tiling_test(Path(temp), url)
         settings_test(Path(temp), url)
         reading_test(Path(temp), url)

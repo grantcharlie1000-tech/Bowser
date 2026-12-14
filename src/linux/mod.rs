@@ -4,6 +4,7 @@ mod browser;
 mod engine;
 pub(crate) mod fetch;
 mod model;
+mod page_memory;
 mod ui;
 pub(crate) mod updates;
 

@@ -43,7 +43,7 @@ impl Browser {
         self.changed();
     }
 
-    fn change_groups(self: &Rc<Self>, f: impl FnOnce(&mut Model)) {
+    pub(super) fn change_groups(self: &Rc<Self>, f: impl FnOnce(&mut Model)) {
         self.model.borrow_mut().organise(f);
         self.save_groups();
     }
@@ -52,14 +52,14 @@ impl Browser {
         self.strip_rows().into_iter().find(|p| p.0 == id)?.1
     }
 
-    fn key_by_wire(&self, raw: u32) -> Option<Key> {
+    pub(super) fn key_by_wire(&self, raw: u32) -> Option<Key> {
         self.strip_rows()
             .into_iter()
             .filter_map(|p| p.1)
             .find(|key| host::group_wire_key(key) == raw)
     }
 
-    fn members(&self, key: &Key) -> Vec<TabId> {
+    pub(super) fn members(&self, key: &Key) -> Vec<TabId> {
         self.strip_rows()
             .into_iter()
             .filter_map(|(id, g)| (g.as_ref() == Some(key)).then_some(id))

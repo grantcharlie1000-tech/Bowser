@@ -4,6 +4,7 @@
 // replies with its size. Page text is written with textContent only; favicons are validated data:
 // URIs. Stable class names: .bw-tooltip, .bw-card, .bw-island-menu. The card lists no other tabs.
 import { el, icon } from './dom';
+import { LINUX } from './platform';
 import {
   MAX_ISLAND_NAME,
   onInbound,
@@ -105,7 +106,11 @@ function renderCard(msg: HoverCardMsg): HTMLElement {
     // --- tab options --- "Show memory use in tab previews".
     if (msg.mem !== undefined) {
       const memory = el('span', 'bw-card-badge bw-card-memory');
-      memory.textContent = memoryText(msg.mem);
+      memory.textContent = LINUX ? `Process · ${memoryText(msg.mem)}` : memoryText(msg.mem);
+      if (LINUX) {
+        memory.setAttribute('role', 'status');
+        memory.setAttribute('aria-label', `Web process memory ${memoryText(msg.mem)}`);
+      }
       meta.append(memory);
     }
     // --- end tab options ---

@@ -39,6 +39,7 @@ mod dock;
 mod downloads;
 mod feeds;
 mod groups;
+mod hover;
 mod lifecycle;
 mod links;
 mod menu;
@@ -56,6 +57,7 @@ mod update_ui;
 mod video;
 
 struct Shared {
+    pages: super::page_memory::PageContext,
     ui: Option<super::ui::Context>,
     engines: RefCell<crate::search_engines::EngineStore>,
     bookmarks: RefCell<crate::bookmarks::BookmarkStore>,
@@ -195,6 +197,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         productivity::flush_pending_history();
         crate::background_write::flush();
         history_retention::finish_at_exit();
+        shared.pages.shutdown();
     }
     if restart {
         use std::os::unix::process::CommandExt;
@@ -251,6 +254,7 @@ impl Shared {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
         let shared = Rc::new(Self {
+            pages: super::page_memory::PageContext::new(profile.root()),
             ui: crate::chrome_host::ui_mode(std::env::var("BOWSER_UI").ok().as_deref(), true)
                 .then(super::ui::Context::new),
             engines: RefCell::new(crate::search_engines::EngineStore::load(
@@ -388,6 +392,7 @@ impl Shared {
 
 struct Browser {
     tiles: tiling::Tiles,
+    hover: hover::Hover,
     lifecycle: lifecycle::Lifecycle,
     player: RefCell<Option<video::Player>>,
     controls: OnceCell<controls::Controls>,
@@ -531,6 +536,7 @@ impl Browser {
             shared,
             window,
             tiles: tiling::Tiles::default(),
+            hover: Default::default(),
             lifecycle: lifecycle::Lifecycle::default(),
             player: RefCell::default(),
             controls: OnceCell::new(),
@@ -937,6 +943,7 @@ impl Browser {
 
     fn switch(self: &Rc<Self>) {
         self.end_drop();
+        self.hide_hover();
         self.selected.borrow_mut().clear();
         self.message("");
         if self.private(self.active()) {
@@ -949,6 +956,7 @@ impl Browser {
     }
 
     fn sync(self: &Rc<Self>) {
+        self.hover.prune(&self.model.borrow());
         clear(&self.tabs);
         self.labels.borrow_mut().clear();
         let model = self.model.borrow();
@@ -1144,6 +1152,7 @@ impl Browser {
             self.detach_tiles();
         }
         self.lifecycle.forget(id);
+        self.hover.forget(id);
         if self.popout_for(id) {
             self.stop_video();
         }
@@ -1234,6 +1243,7 @@ impl Browser {
         self.shared.configure_content(&content, private);
         self.shared.configure_site(&content, private, &url);
         let view = WebView::builder()
+            .web_context(&self.shared.pages.web)
             .network_session(&network)
             .user_content_manager(&content)
             .hexpand(true)
@@ -1315,6 +1325,7 @@ impl Browser {
                     w.reading.borrow_mut().entry(id).or_default().reset();
                     w.blocks.borrow_mut().remove(&id);
                     w.feeds.borrow_mut().remove(&id);
+                    w.hover.forget(id);
                     failed.set(false)
                 }
                 if event == LoadEvent::Committed || event == LoadEvent::Finished {
@@ -1333,6 +1344,7 @@ impl Browser {
                                     .or_default()
                                     .loaded_in_background();
                             }
+                            w.preview_later(id, view);
                             w.feed_probe(id, view);
                             w.reader_action(id, reader::Action::Probe);
                         }

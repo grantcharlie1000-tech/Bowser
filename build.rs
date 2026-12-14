@@ -22,6 +22,9 @@ fn main() {
     if src != expected_src {
         println!("cargo:warning=ui/src differs from ui/dist.manifest; rebuild the UI before shipping embedded assets");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        build_page_memory();
+    }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
         println!(
@@ -31,6 +34,29 @@ fn main() {
         let resource = compile_icon(root);
         println!("cargo:rustc-link-arg-bins={}", resource.display());
     }
+}
+
+// WebKitGTK loads page extensions as shared modules. Embed this one in the
+// executable so a portable install and an updated binary use matching code.
+fn build_page_memory() {
+    println!("cargo:rerun-if-changed=src/linux/page_memory.c");
+    let webkit = pkg_config::Config::new()
+        .cargo_metadata(false)
+        .probe("webkitgtk-web-process-extension-6.0")
+        .expect("Install the WebKitGTK 6.0 development package");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let mut cc = cc::Build::new().get_compiler().to_command();
+    for path in webkit.include_paths {
+        cc.arg("-I").arg(path);
+    }
+    for path in webkit.link_paths {
+        cc.arg("-L").arg(path);
+    }
+    let status = cc.args(["-shared", "-fPIC", "-fvisibility=hidden", "-Wl,-z,relro,-z,now", "-o"])
+        .arg(out.join("page-memory.so"))
+        .args(["src/linux/page_memory.c", "-lwebkitgtk-6.0", "-lgobject-2.0", "-lglib-2.0"])
+        .status().expect("Compile the WebKit page memory module");
+    assert!(status.success(), "Could not compile the WebKit page memory module");
 }
 
 /// The text of `bowser.rc` plus a `VERSIONINFO` resource built from the Cargo version, so an

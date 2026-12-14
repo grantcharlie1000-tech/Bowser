@@ -466,6 +466,7 @@ impl Browser {
             submenu("Reload every", "timer", self.reload_rows(id))
                 .enabled(tab.url.as_deref().and_then(engine::web_url).is_some()),
             item("rename-tab", "Rename tab…", "pencil"),
+            self.marker_menu(id),
             item("duplicate", "Duplicate tab", "copy"),
             item("hibernate", "Hibernate tab", "pause")
                 .enabled(!self.private(id) && self.views.borrow().contains_key(&id)),
@@ -512,6 +513,13 @@ impl Browser {
         self.menu_list("tab", rows, move |w, action| {
             if w.model.borrow().tabs.get(id).is_none() {
                 return;
+            }
+            if let Some(marker) = action
+                .strip_prefix("mark-")
+                .and_then(|s| s.parse().ok())
+                .and_then(crate::chrome::tab_card::Marker::from_id)
+            {
+                return w.mark_tab(id, marker);
             }
             if action == "toggle-split"
                 && w.active() != id
