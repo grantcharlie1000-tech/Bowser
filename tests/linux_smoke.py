@@ -1299,6 +1299,41 @@ def context_test(root, base):
     print("Right-click note insertion, private link and split view passed", flush=True)
 
 
+def saved_sessions_test(root, base):
+    data = root / "Saved sessions"
+    data.mkdir()
+    (data / "keybindings.txt").write_text(
+        "bowser-keys-v1\nbind\tsave-all-session\tCtrl+Alt+8\nbind\topen-session\tCtrl+Alt+9\n"
+    )
+    saved = data / "sessions.txt"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        key("ctrl+t")
+        visit(base + "/other.html")
+        window(proc, "Agent other")
+        key("ctrl+shift+p")
+        visit(base + "/page.html?private")
+        window(proc, "Private · Agent fixture")
+        key("ctrl+2")
+        window(proc, "Agent other")
+        key("ctrl+alt+8")
+        accessible("Save tabs as session", "text")
+        xdo("type", "--delay", "35", "Research")
+        key("Return")
+        until(lambda: saved.is_file() and "Research" in saved.read_text(), "named session")
+        text = saved.read_text()
+        assert "/page.html" in text and "/other.html" in text and "private" not in text
+        window(proc, "Agent other")
+        key("ctrl+w")
+        key("ctrl+1")
+        window(proc, "Agent fixture")
+        key("ctrl+alt+9")
+        press_control("Research (2)", "menu item")
+        window(proc, "Agent other")
+        key("ctrl+shift+w")
+    print("Save all tabs, private exclusion and direct session picker passed", flush=True)
+
+
 def language_test(root, base):
     data = root / "Language"
     selected = data / "ocr-language.txt"
@@ -1940,6 +1975,7 @@ if __name__ == "__main__":
             app_test(Path(temp), url)
             cycling_test(Path(temp), url)
             context_test(Path(temp), url)
+            saved_sessions_test(Path(temp), url)
             language_test(Path(temp), url)
             extension_test(Path(temp), url)
             shield_test(Path(temp), url)

@@ -144,6 +144,67 @@ impl Browser {
         }
         (urls, active)
     }
+
+    fn save_session(&self, name: String, urls: Vec<String>, active: usize) -> Result<(), String> {
+        if urls.is_empty() {
+            return Err("Open a regular web page first.".into());
+        }
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("Enter a session name.".into());
+        }
+        data::save_session(
+            &self.shared.profile.saved_sessions_file(),
+            SavedSession { name, urls, active },
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn save_tabs_prompt(self: &Rc<Self>) {
+        if !data::profile_allows_productivity(&self.shared.profile) {
+            return self.message("A guest window does not keep sessions.");
+        }
+        self.prompt_text(
+            "Save tabs as session",
+            "",
+            sessions::MAX_NAME_CHARS as i32,
+            |w, name| {
+                let (urls, active) = w.session_links(false);
+                if let Err(e) = w.save_session(name.to_owned(), urls, active) {
+                    w.dialog_error(w.window.upcast_ref(), &e);
+                }
+            },
+        );
+    }
+
+    pub(super) fn saved_session_menu(self: &Rc<Self>) {
+        if !data::profile_allows_productivity(&self.shared.profile) {
+            return self.message("A guest window does not keep sessions.");
+        }
+        let path = self.shared.profile.saved_sessions_file();
+        let saved = data::read_sessions(&path);
+        let mut rows: Vec<_> = saved
+            .iter()
+            .enumerate()
+            .map(|(i, session)| {
+                let label = format!("{} ({})", session.name, session.urls.len());
+                menu::item(i.to_string(), &label, "folder")
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(menu::item("", "No saved sessions", "folder").enabled(false));
+        }
+        self.menu_list("sessions", rows, move |w, index| {
+            let Some(pick) = index.parse::<usize>().ok().and_then(|i| saved.get(i)) else {
+                return;
+            };
+            if data::read_sessions(&path).contains(pick) {
+                w.open_session(pick, false);
+            } else {
+                w.message("This session has changed.");
+            }
+        });
+    }
+
     fn session_action(
         self: &Rc<Self>,
         dialog: &gtk::Window,
@@ -165,11 +226,7 @@ impl Browser {
                     } else {
                         (urls, active)
                     };
-                    if urls.is_empty() {
-                        return Err("Open a regular web page first.".into());
-                    }
-                    data::save_session(&file, SavedSession { name, urls, active })
-                        .map_err(|e| e.to_string())?;
+                    self.save_session(name, urls, active)?;
                 }
                 sessions::Action::Open { name, replace } => {
                     let saved = data::read_sessions(&file)

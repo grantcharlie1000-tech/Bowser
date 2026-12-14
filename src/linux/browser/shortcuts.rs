@@ -376,7 +376,9 @@ impl Browser {
             "settings" => "settings",
             "passwords" => return self.open_settings(Section::Passwords),
             "profiles" => return self.open_settings(Section::Profile),
-            "save-session" | "sessions" | "save-all-session" | "open-session" => "sessions",
+            "save-all-session" => return self.save_tabs_prompt(),
+            "open-session" if self.shared.ui.is_some() => return self.saved_session_menu(),
+            "save-session" | "sessions" | "open-session" => "sessions",
             "add-bookmark" => "bookmark",
             "extensions" => return self.open_settings(Section::Extensions),
             "reload" | "back" | "forward" | "reader" | "calm" | "history" | "downloads"

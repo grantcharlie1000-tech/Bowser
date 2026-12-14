@@ -246,7 +246,7 @@ pub fn parse_sessions(text: &str) -> Vec<SavedSession> {
             continue;
         };
         let name = unescape(name);
-        if name.is_empty() || name.len() > 128 {
+        if name.is_empty() || name.chars().count() > 128 {
             continue;
         }
         let urls: Vec<String> = urls
@@ -1481,6 +1481,17 @@ mod tests {
         let mut text = serialize_tasks(&tasks);
         text.push_str("bad\tline\n18\t2\tignored\n");
         assert_eq!(parse_tasks(&text), tasks);
+    }
+
+    #[test]
+    fn saved_session_names_count_characters_like_the_name_prompt() {
+        let session = SavedSession {
+            name: "旅行".repeat(50),
+            urls: vec!["https://example.com/".into()],
+            active: 0,
+        };
+        let text = serialize_sessions(std::slice::from_ref(&session));
+        assert_eq!(parse_sessions(&text), [session]);
     }
 
     #[test]
