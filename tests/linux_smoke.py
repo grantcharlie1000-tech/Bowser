@@ -7,6 +7,7 @@ import os
 import platform
 import re
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -490,6 +491,68 @@ def extension_test(root, base):
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
     print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
+def vault_test(root, base):
+    # Run a private Secret Service. Never use the desktop's own keyring.
+    if not all(shutil.which(tool) for tool in ("secret-tool", "gnome-keyring-daemon", "dbus-daemon")):
+        print("Skipping the vault check without GNOME Keyring and libsecret-tools", flush=True)
+        return
+    home = root / "Keyring"
+    runtime = home / "run"
+    runtime.mkdir(mode=0o700, parents=True)
+    env = {**os.environ, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime),
+           "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "config"),
+           "XDG_CACHE_HOME": str(home / "cache")}
+    for key_name in ("GNOME_KEYRING_CONTROL", "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS"):
+        env.pop(key_name, None)
+    bus = subprocess.Popen(
+        ["dbus-daemon", "--session", "--nofork", "--print-address=1"], stdout=subprocess.PIPE,
+        text=True, env=env,
+    )
+    try:
+        address = bus.stdout.readline().strip()
+        assert address.startswith("unix:"), "private D-Bus did not start"
+        env["DBUS_SESSION_BUS_ADDRESS"] = address
+        subprocess.run(["gnome-keyring-daemon", "--unlock", "--components=secrets"],
+                       input=b"disposable test keyring\n", stdout=subprocess.DEVNULL, env=env,
+                       check=True, timeout=10)
+        data = home / "Bowser"
+        origin = base.replace("127.0.0.1", "localhost")
+        with start("--data-dir", data, base + "/page.html", env=env) as proc:
+            window(proc, "Agent fixture")
+            visit("bowser://settings/passwords")
+            window(proc, "Settings")
+            accessible("Add a password", "button")
+            time.sleep(0.5)
+            press_control("Add a password", "button")
+            for name, value in (("Website https://example.com", origin),
+                                ("Username or email", "BowserTest"),
+                                ("Password", "SyntheticSecretForFixture")):
+                press_control(name)
+                xdo("type", "--delay", "30", "--", value)
+                time.sleep(0.4)
+            press_control("Save password")
+            vault = data / "Passwords.dat"
+            until(lambda: vault.exists() and vault.stat().st_size > 40, "encrypted vault")
+            cipher = vault.read_bytes()
+            assert b"BowserTest" not in cipher and b"SyntheticSecretForFixture" not in cipher
+            assert cipher.startswith(b"BWSRLNX1")
+            key("ctrl+shift+w")
+        with start("--data-dir", data, origin + "/login", env=env) as proc:
+            window(proc, "Login fixture")
+            time.sleep(1.5)
+            xdo("mousemove", "144", "170", "click", "1")
+            time.sleep(0.7)
+            xdo("mousemove", "286", "167", "click", "1")
+            accessible("BowserTest", "button", visible=False)
+            key("Return")
+            window(proc, "Filled login")
+            key("ctrl+shift+w")
+        print("Secret Service encryption and password fill after restart passed", flush=True)
+    finally:
+        bus.terminate()
+        bus.wait(timeout=8)
 
 
 def downloads_test(root, base):
@@ -1122,6 +1185,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            vault_test(Path(temp), url)
             downloads_test(Path(temp), url)
             bookmark_details_test(Path(temp), url)
             app_test(Path(temp), url)
