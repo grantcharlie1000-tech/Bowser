@@ -1057,6 +1057,11 @@ def vault_test(root, base):
         subprocess.run(["gnome-keyring-daemon", "--unlock", "--components=secrets"],
                        input=b"disposable test keyring\n", stdout=subprocess.DEVNULL, env=env,
                        check=True, timeout=10)
+        # Check the isolated Secret Service before driving the password editor.
+        subprocess.run(["secret-tool", "store", "--label=Bowser test", "test", "ready"],
+                       input=b"ready", env=env, check=True, timeout=10)
+        assert subprocess.check_output(["secret-tool", "lookup", "test", "ready"],
+                                       env=env, timeout=10) == b"ready"
         data = home / "Bowser"
         origin = base.replace("127.0.0.1", "localhost")
         with start("--data-dir", data, base + "/page.html", env=env) as proc:
@@ -1066,13 +1071,17 @@ def vault_test(root, base):
             accessible("Add a password", "button")
             time.sleep(0.5)
             press_control("Add a password", "button")
-            for name, value in (("Website https://example.com", origin),
-                                ("Username or email", "BowserTest"),
-                                ("Password", "SyntheticSecretForFixture")):
-                press_control(name)
-                xdo("type", "--delay", "30", "--", value)
-                time.sleep(0.4)
-            press_control("Save password")
+            # The editor focuses the website field on its first frame. Follow
+            # the tab order so changes in the strength meter cannot move a click.
+            accessible("Website https://example.com", focused=True)
+            xdo("type", "--delay", "30", "--", origin)
+            key("Tab")
+            accessible("Username or email", focused=True)
+            xdo("type", "--delay", "30", "BowserTest")
+            key("Tab")
+            accessible("Password", focused=True)
+            xdo("type", "--delay", "30", "SyntheticSecretForFixture")
+            press_control("Save password", "button")
             vault = data / "Passwords.dat"
             until(lambda: vault.exists() and vault.stat().st_size > 40, "encrypted vault")
             cipher = vault.read_bytes()
