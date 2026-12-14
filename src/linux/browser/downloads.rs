@@ -4,6 +4,34 @@ use crate::{
     downloads::{Action, BUBBLE_ROWS, DownloadEvent, EngineCommand, OpState},
 };
 
+// Match the desktop's MIME icon without opening or parsing the downloaded file.
+pub(super) fn file_icon(key: &crate::file_icon::IconKey) -> Option<String> {
+    use crate::file_icon::{IconKey, data_uri, extension};
+    let ext = match key {
+        IconKey::Type(ext) => ext.clone(),
+        IconKey::File(path) => extension(path),
+    };
+    let (mime, _) = gio::content_type_guess(Some(format!("download.{ext}")), None);
+    let theme = gtk::IconTheme::for_display(&gdk::Display::default()?);
+    let img = theme.lookup_by_gicon(
+        &gio::content_type_get_icon(&mime),
+        32,
+        1,
+        gtk::TextDirection::None,
+        gtk::IconLookupFlags::FORCE_REGULAR,
+    );
+    let stream = img.file()?.read(gio::Cancellable::NONE).ok()?;
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(
+        &stream,
+        32,
+        32,
+        true,
+        gio::Cancellable::NONE,
+    )
+    .ok()?;
+    data_uri(&pixbuf.save_to_bufferv("png", &[]).ok()?)
+}
+
 fn now_ms() -> u64 {
     glib::real_time() as u64 / 1000
 }

@@ -863,6 +863,39 @@ def vault_test(root, base):
         bus.wait(timeout=8)
 
 
+def check_show_in_folder(file):
+    # Handle FileManager1 on the test session bus. Do not open a real desktop folder.
+    from gi.repository import Gio, GLib
+    service = "org.freedesktop.FileManager1"
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    def call(method, args):
+        return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                             "org.freedesktop.DBus", method, args, None,
+                             Gio.DBusCallFlags.NONE, 3000, None)
+    if call("RequestName", GLib.Variant("(su)", (service, 4))).unpack()[0] != 1:
+        print("Skipping file selection check on a bus with an active file manager", flush=True)
+        return
+    selected = []
+    def show(_bus, _sender, _path, _interface, _method, args, reply):
+        selected.extend(args.unpack()[0])
+        reply.return_value(None)
+    interface = Gio.DBusNodeInfo.new_for_xml("""
+        <node><interface name="org.freedesktop.FileManager1">
+          <method name="ShowItems"><arg type="as" direction="in"/><arg type="s" direction="in"/></method>
+        </interface></node>""")
+    registration = bus.register_object("/org/freedesktop/FileManager1", interface.interfaces[0], show)
+    try:
+        press_control("Show in folder " + file.name)
+        def received():
+            GLib.MainContext.default().iteration(False)
+            return selected
+        until(received, "file manager selection")
+        assert selected == [file.as_uri()], selected
+    finally:
+        bus.unregister_object(registration)
+        call("ReleaseName", GLib.Variant("(s)", (service,)))
+
+
 def downloads_test(root, base):
     data = root / "Transfers"
     data.mkdir()
@@ -896,6 +929,8 @@ def downloads_test(root, base):
         press_control("Full download history Ctrl+J")
         window(proc, "Downloads")
         accessible("Remove from list slow.txt")
+        time.sleep(0.55)
+        check_show_in_folder(file)
         key("ctrl+shift+w")
     print("Download progress, pause, collision, restart and history passed", flush=True)
 

@@ -325,11 +325,12 @@ impl Shared {
             crate::blocker::BlockerState::load(profile.root(), &settings.blocker_allow);
         blocker.apply_settings(&settings);
         let filters = crate::blocker::webkit::Filters::compile(profile.root(), &blocker)?;
-        let log = if profile.is_guest() {
+        let mut log = if profile.is_guest() {
             crate::downloads::DownloadManager::in_memory(true)
         } else {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
+        log.set_icon_source(Some(downloads::file_icon));
         let cookie_dates = if profile.is_guest() || options.benchmark_log.is_some() {
             None
         } else {

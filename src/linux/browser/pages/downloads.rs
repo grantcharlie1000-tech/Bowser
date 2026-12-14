@@ -27,6 +27,37 @@ impl Browser {
         }
     }
 
+    fn show_in_folder(self: &Rc<Self>, path: std::path::PathBuf) {
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            async move {
+                const SERVICE: &str = "org.freedesktop.FileManager1";
+                let uri = gio::File::for_path(&path).uri();
+                if let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await
+                    && bus
+                        .call_future(
+                            Some(SERVICE),
+                            "/org/freedesktop/FileManager1",
+                            SERVICE,
+                            "ShowItems",
+                            Some(&(vec![uri.as_str()], "").to_variant()),
+                            None,
+                            gio::DBusCallFlags::NONE,
+                            3000,
+                        )
+                        .await
+                        .is_ok()
+                {
+                    return;
+                }
+                if let Some(dir) = path.parent() {
+                    w.launch_file(dir)
+                }
+            }
+        ));
+    }
+
     pub(in crate::linux::browser) fn download_action(self: &Rc<Self>, id: u32, action: Row) -> Ack {
         let outcome = self.shared.download_log.borrow_mut().act(id, action);
         match outcome {
@@ -66,11 +97,7 @@ impl Browser {
                 ));
                 prompt.present();
             }
-            Outcome::ShowInFolder(path) => {
-                if let Some(dir) = path.parent() {
-                    self.launch_file(dir)
-                }
-            }
+            Outcome::ShowInFolder(path) => self.show_in_folder(path),
             Outcome::OpenFolder => {
                 if let Ok(dir) = self.shared.download_dir() {
                     self.launch_file(&dir)
