@@ -803,6 +803,14 @@ def vault_test(root, base):
     env = {**os.environ, "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime),
            "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "config"),
            "XDG_CACHE_HOME": str(home / "cache")}
+    # The test driver can already be connected to AT-SPI. Keep the same
+    # accessibility bus when the keyring switches to a private session bus.
+    from gi.repository import Gio
+    session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    env["AT_SPI_BUS_ADDRESS"] = session.call_sync(
+        "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
+        None, None, Gio.DBusCallFlags.NONE, 5000, None,
+    ).unpack()[0]
     for key_name in ("GNOME_KEYRING_CONTROL", "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS"):
         env.pop(key_name, None)
     bus = subprocess.Popen(
