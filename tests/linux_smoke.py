@@ -40,6 +40,21 @@ class Pages(http.server.BaseHTTPRequestHandler):
                 }
                 for (const field of [u,p]) field.addEventListener('input',check);
                 </script>"""
+        elif page == "/reading":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            paragraphs = b"<p>" + b"An example paragraph with enough words to read. " * 12 + b"</p>"
+            body = b"""<!doctype html><html lang="en"><title>Page tools ready</title>
+                <link rel="alternate" type="application/rss+xml" title="Fixture feed"
+                    href="https://example.invalid/news.rss">
+                <a href="/page.html" onfocus="document.title='Selected first link'">First</a>
+                <article><h1>Testing page tools</h1>""" + 48 * paragraphs + b"""</article>
+                <script>
+                const root = document.documentElement;
+                new MutationObserver(() => {
+                    document.title = root.dataset.bwr === 'reader' ? 'Reader active' : 'Page restored';
+                }).observe(root, { attributes: true, attributeFilter: ['data-bwr'] });
+                </script>"""
         elif page == "/ocr":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -355,6 +370,58 @@ def settings_test(root, base):
     print("Startup page, home shortcut, zoom validation, live changes and restart passed", flush=True)
 
 
+def reading_test(root, base):
+    data = root / "PageTools"
+    shots = data / "My pictures"
+    data.mkdir()
+    (data / "settings.txt").write_text(
+        f"pt_capture_dir={shots}\npt_capture_name={{mode}}\npt_spatial_nav=true\n"
+    )
+    (data / "keybindings.txt").write_text(
+        "bowser-keys-v1\nbind\tcapture-full-note\tCtrl+Shift+U\n"
+        "bind\tcapture-selection\tCtrl+Shift+G\nbind\tfeeds\tCtrl+Shift+Y\n"
+    )
+
+    def size(name):
+        path = shots / (name + ".png")
+        until(lambda: path.exists() and path.stat().st_size >= 24, str(path))
+        with path.open("rb") as stream:
+            header = stream.read(24)
+        assert header.startswith(b"\x89PNG\r\n\x1a\n")
+        return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+    with start("--data-dir", data, base + "/reading") as proc:
+        main = window(proc, "Page tools ready")
+        time.sleep(0.8)
+        key("shift+Down")
+        window(proc, "Selected first link")
+        key("ctrl+alt+r")
+        window(proc, "Reader active")
+        time.sleep(0.25)
+        key("Escape")
+        window(proc, "Page restored")
+        key("ctrl+shift+s")
+        width, height = size("visible")
+        assert width > 400 and height > 200
+        time.sleep(0.3)
+        key("ctrl+shift+u")
+        assert size("full")[1] > 2 * height
+        notes = data / "notes.txt"
+        until(lambda: notes.exists() and (shots / "full.png").as_uri() in notes.read_text(), "capture note")
+        key("ctrl+shift+g")
+        time.sleep(0.25)
+        xdo("mousemove", "472", "415", "mousedown", "1", "mousemove", "--sync", "220", "240", "mouseup", "1")
+        assert size("selection") == (252, 175)
+        if not NATIVE:
+            key("ctrl+shift+y")
+            window(proc, "Feeds")
+            accessible("This page offers a feed", "heading")
+            key("Escape")
+            xdo("windowfocus", "--sync", main)
+        key("ctrl+shift+w")
+    print("Spatial navigation, Reader, capture, Notes and feed discovery passed")
+
+
 def desktop_test(root, base):
     data = root / "Profile with spaces"
     data.mkdir()
@@ -472,5 +539,6 @@ if __name__ == "__main__":
         if not NATIVE:
             welcome_test(Path(temp), url)
         settings_test(Path(temp), url)
+        reading_test(Path(temp), url)
         desktop_test(Path(temp), url)
         server.shutdown()
