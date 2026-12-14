@@ -1405,7 +1405,21 @@ def language_test(root, base):
             key("ctrl+shift+w")
     print("Installed OCR language selection passed", flush=True)
 
-    (data / "keybindings.txt").write_text("bowser-keys-v1\nbind\tocr\tCtrl+Alt+8\n")
+    keys = data / "keybindings.txt"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        visit("bowser://settings/keyboard")
+        window(proc, "Settings")
+        settings_ready()
+        press_control("Edit shortcuts", "button")
+        press_control("Filter shortcuts")
+        xdo("type", "--delay", "60", "ocr")
+        press_control("Change the shortcut of Extract visible text (OCR)", "button")
+        accessible("Cancel", "button")
+        key("ctrl+shift+8")
+        until(lambda: keys.exists() and "bind\tocr\tCtrl+Shift+8" in keys.read_text(), "saved OCR shortcut")
+        key("Escape", "ctrl+shift+w")
+
     with start("--data-dir", data, base + "/ocr") as proc:
         window(proc, "Canvas ready")
         accessible("Address and search bar", "entry")
@@ -1414,7 +1428,7 @@ def language_test(root, base):
         xdo("type", "--delay", "60", "ocr")
         key("Return")
         dismiss_ocr(proc, "Escape")
-        key("ctrl+alt+8")
+        key("ctrl+shift+8")
         dismiss_ocr(proc, "Return")
         key("ctrl+v")
         window(proc, "Result ORANGE FOREST")
