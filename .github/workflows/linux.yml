@@ -39,6 +39,13 @@ jobs:
           dpkg-deb --extract target/linux/*.deb "$RUNNER_TEMP/stage"
           cmp target/release/bowser "$RUNNER_TEMP/stage/usr/bin/bowser"
           desktop-file-validate "$RUNNER_TEMP/stage/usr/share/applications/bowser.desktop"
+      - name: Build a second revision for offline upgrade tests
+        run: |
+          mkdir "$RUNNER_TEMP/upgrade"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/upgrade"
+          echo "$(( $(cat packaging/linux/revision) + 1 ))" > "$RUNNER_TEMP/upgrade/packaging/linux/revision"
+          cargo build --locked --bin bowser --manifest-path "$RUNNER_TEMP/upgrade/Cargo.toml" --target-dir "$RUNNER_TEMP/upgrade/target"
+          echo "BOWSER_TEST_UPGRADE=$RUNNER_TEMP/upgrade/target/debug/bowser" >> "$GITHUB_ENV"
       - name: Test the browser and agent with local pages
         env:
           BOWSER_TEST_COMPOSITOR: "1"

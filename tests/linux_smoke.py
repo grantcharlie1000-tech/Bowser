@@ -500,8 +500,7 @@ def update_test(root, base):
     home.mkdir(mode=0o700)
     installed = home / ".local/bin/bowser"
     installed.parent.mkdir(parents=True)
-    data = BROWSER.read_bytes()
-    installed.write_bytes(data)
+    installed.write_bytes(BROWSER.read_bytes())
     installed.chmod(0o700)
     profile = home / ".local/share/Bowser"
     updates = profile / "linux-updates"
@@ -509,16 +508,26 @@ def update_test(root, base):
     (profile / "settings.txt").write_text("spoiler_feed=off\n")
     env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(profile.parent))
     env.pop("BOWSER_DATA_DIR", None)
+    candidate = os.environ.get("BOWSER_TEST_UPGRADE")
+    upgrade = Path(candidate).resolve() if candidate else BROWSER
+    data = upgrade.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     staged = updates / ("bowser-" + digest)
     staged.write_bytes(data)
     staged.chmod(0o700)
-    # The same executable stands in for a new packaging revision. No network access.
-    version = subprocess.check_output([BROWSER, "--version"], text=True).split()[1]
-    pin = dict(repository="grantcharlie1000-tech/Bowser", version=version, revision=4294967295,
+
+    def build(binary):
+        version, revision = subprocess.check_output([binary, "--build-version"], text=True).strip().split("-")
+        return version, int(revision)
+
+    version, revision = build(upgrade)
+    if candidate:
+        current_version, current_revision = build(installed)
+        assert current_version == version and current_revision < revision, "Supply a newer Linux revision"
+    pin = dict(repository="grantcharlie1000-tech/Bowser", version=version, revision=revision,
                platform="linux-" + platform.machine(), bytes=len(data), sha256=digest)
     manifest = updates / "release.json"
-    if not NATIVE:
+    if candidate and not NATIVE:
         with start(base + "/page.html", binary=installed, env=env) as proc:
             window(proc, "Agent fixture")
             subprocess.run([installed, "--new-window", base + "/other.html"], env=env,
@@ -537,7 +546,7 @@ def update_test(root, base):
             key("ctrl+shift+w")
             window(proc, "Bowser")
             key("ctrl+shift+w")
-    else:
+    elif candidate:
         manifest.write_text(json.dumps(pin))
 
     def check(expected, *args):
@@ -547,12 +556,21 @@ def update_test(root, base):
             assert actual == expected, (actual, expected)
             key("ctrl+shift+w")
 
-    check(staged)
-    check(installed, "--dev")
-    check(installed, "--data-dir", root / "Custom")
+    if candidate:
+        check(staged)
+        check(installed, "--dev")
+        check(installed, "--data-dir", root / "Custom")
+        print("New revision activation and excluded launches passed", flush=True)
+    else:
+        print("Upgrade to a second build skipped. Set BOWSER_TEST_UPGRADE to test activation.", flush=True)
+    # A valid digest alone must not activate a different revision of the same version.
+    manifest.write_text(json.dumps(dict(pin, revision=revision + 1)))
+    check(installed)
+    if candidate:
+        manifest.write_text(json.dumps(pin))
     staged.write_bytes(b"changed")
     check(installed)
-    print("Update activation, excluded launches and corrupt file fallback passed", flush=True)
+    print("Mismatched revision and corrupt update fallback passed", flush=True)
 
 
 def welcome_test(root, base):

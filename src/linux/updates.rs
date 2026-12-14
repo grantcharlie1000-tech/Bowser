@@ -363,14 +363,15 @@ pub fn activate(options: &LaunchOptions) {
         if env::current_exe().is_ok_and(|current| current == path) {
             return;
         }
-        // Verify the dynamic loader and libraries on this machine before replacing our process.
+        // Verify both the loader and the full Linux build before replacing this process.
         let compatible = Command::new("/usr/bin/timeout")
             .arg("8s")
             .arg(&path)
-            .arg("--version")
+            .arg("--build-version")
             .output()
             .is_ok_and(|out| {
-                out.status.success() && out.stdout == format!("Bowser {}\n", pin.build.0).as_bytes()
+                out.status.success()
+                    && out.stdout == format!("{}-{}\n", pin.build.0, pin.build.1).as_bytes()
             });
         if !compatible {
             eprintln!("Bowser: the Linux update cannot run here. Using the installed version.");

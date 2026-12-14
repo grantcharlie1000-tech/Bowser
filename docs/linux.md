@@ -71,7 +71,7 @@ Choose **Restart** when an update is ready, or close all windows and start Bowse
 
 The updater works for a regular user with Bowser in `/usr/bin`, `/usr/local/bin` or `~/.local/bin`. It skips root, development, guest, agent and custom data directory launches. The distribution still manages the system executable and all shared libraries.
 
-Bowser trusts a release record over HTTPS from the upstream repository on GitHub. It checks the repository, CPU, version, revision, file length, ELF header and SHA-256 digest. It checks the file again on launch and checks that the program can report its version on this machine. If these checks fail, Bowser uses the installed copy. The record depends on the security of GitHub and the upstream `linux-support` branch. It has no separate signing key.
+Bowser trusts a release record over HTTPS from the upstream repository on GitHub. It checks the repository, CPU, version, revision, file length, ELF header and SHA-256 digest. It checks the file again on launch and requires the program to report the exact version and Linux revision on this machine. If these checks fail, Bowser uses the installed copy. The record depends on the security of GitHub and the upstream `linux-support` branch. It has no separate signing key.
 
 Bowser stores the new program and preference in `~/.local/share/Bowser/linux-updates/`. Turning automatic updates off stops future checks. To return to the installed copy, close Bowser and move this folder aside. A system package with an equal or newer version and revision takes precedence.
 
@@ -190,7 +190,9 @@ BOWSER_TEST_COMPOSITOR=1 BOWSER_TEST_WAYLAND=1 dbus-run-session -- xvfb-run -a -
 BOWSER_UI=native dbus-run-session -- xvfb-run -a -s "-screen 0 1280x900x24" /usr/bin/python3 tests/linux_smoke.py target/release/bowser
 ```
 
-Use the optional compositor and Wayland tests only on a dedicated Xvfb display. They start and stop their own X11 compositor and a nested Weston desktop. The Wayland test runs Bowser without `DISPLAY`. The full run checks browser controls, layouts, dragging between windows, website and app storage, downloads, extensions, private browsing, profile restore, keyring access, OCR, local agent commands, staged updates and recovery. See the test output for any checks skipped due to missing services.
+Use the optional compositor and Wayland tests only on a dedicated Xvfb display. They start and stop their own X11 compositor and a nested Weston desktop. The Wayland test runs Bowser without `DISPLAY`. The full run checks browser controls, layouts, dragging between windows, website and app storage, downloads, extensions, private browsing, profile restore, keyring access, OCR, local agent commands, update fallback and recovery. See the test output for any checks skipped due to missing services.
+
+To test a complete update and restart, set `BOWSER_TEST_UPGRADE` to the absolute path of another Bowser executable with the same version and a higher Linux revision. The [Linux workflow](../.github/workflows/linux.yml) builds this test file in a separate source directory. The test uses a temporary account directory and needs no public release.
 
 ## Platform differences
 
