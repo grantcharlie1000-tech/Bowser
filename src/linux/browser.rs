@@ -503,6 +503,7 @@ struct Browser {
     palette: commands::Palette,
     bookmark_bar: bookmark_bar::Bar,
     pages: pages::Pages,
+    reviews: RefCell<HashMap<TabId, extensions::Review>>,
     dock: dock::Dock,
     chrome: autohide::Chrome,
     viewport: gtk::Overlay,
@@ -660,6 +661,7 @@ impl Browser {
             palette: commands::Palette::default(),
             bookmark_bar: bookmark_bar::Bar::default(),
             pages: pages::Pages::default(),
+            reviews: RefCell::default(),
             dock: Default::default(),
             chrome,
             viewport,
@@ -1266,6 +1268,7 @@ impl Browser {
         if self.tiles.pickers.borrow().contains_key(&id) {
             self.detach_tiles();
         }
+        self.reviews.borrow_mut().remove(&id);
         self.model.borrow_mut().tabs.set_url(id, Some(url.as_str()));
         if internal_page::is_internal(&url) {
             self.remove_view(id);
@@ -1290,6 +1293,7 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        self.reviews.borrow_mut().remove(&id);
         if self.model.borrow().split.is_some_and(|s| s.contains(id)) || self.tiles.contains(id) {
             self.detach_tiles();
         }

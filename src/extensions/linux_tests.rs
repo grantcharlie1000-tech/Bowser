@@ -210,3 +210,27 @@ fn signed_package_is_staged_privately_and_always_cleaned_up() {
     assert!(source::unpack(&stage.0, &bytes, None).is_err());
     assert_eq!(fs::read_dir(&stage.0).unwrap().count(), 0);
 }
+
+#[test]
+fn resolves_localized_extension_name_from_reviewed_files_and_rejects_spoofed_names() {
+    let source = Sandbox::new();
+    let profile = Sandbox::new();
+    let make = |locale: &str, name: &str| {
+        source.file("manifest.json",&format!(r#"{{"name":"__MSG_title__","default_locale":"{locale}","manifest_version":3,"version":"1","content_scripts":[{{"matches":["https://example.org/*"],"js":["x.js"]}}]}}"#));
+        source.file("x.js", "void 0;");
+        std::fs::create_dir_all(source.0.join("_locales/en")).unwrap();
+        source.file(
+            "_locales/en/messages.json",
+            &value!({"Title":{"message":name}}).to_string(),
+        );
+        Package::prepare(&profile.0, &source.0, false)
+    };
+    assert!(make("../en", "Test").is_err());
+    assert!(make("en", "First\u{202e}Second").is_err());
+    let package = make("en", "Nice name").unwrap();
+    let mut catalog = Catalog::open(&profile.0, false);
+    assert_eq!(package.manifest.name, "Nice name");
+    catalog.install(package).unwrap();
+    let catalog = Catalog::open(&profile.0, false);
+    assert_eq!(catalog.entries()[0].name, "Nice name");
+}

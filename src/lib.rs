@@ -23,7 +23,7 @@ pub mod commands;
 pub mod crx;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod crx_fetch;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod store;
 #[cfg(windows)]
 pub mod crx_file;

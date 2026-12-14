@@ -14,7 +14,7 @@ struct State {
     icon: String,
     cancelled: Option<Arc<AtomicBool>>, review: Option<store::Review>,
 }
-const MAX_SNAPSHOT_BYTES: usize = 240 * 1024;
+use store::MAX_SNAPSHOT_BYTES;
 thread_local! { static STATES: RefCell<HashMap<isize, State>> = RefCell::new(HashMap::new()); }
 struct Completed { owner: isize, request: String, outcome: Result<store::Review, String> }
 static COMPLETED: Mutex<Vec<Completed>> = Mutex::new(Vec::new());
@@ -118,30 +118,12 @@ fn visible_icon(state: &State) -> &str {
 }
 
 pub(crate) fn snapshot(owner: HWND, shown: bool) -> String {
-    with(owner, |state| crate::chrome_host::protocol::snap_json("store", |out| {
-        out.bool("shown", shown);
-        out.array("catalogue", |items| for entry in store::CATALOGUE { items.object(|item| {
-            item.string("id", entry.id); item.string("name", entry.name); item.string("description", entry.description);
-            item.string("publisher", entry.publisher); item.string("category", entry.category);
-            item.string("source", entry.source); item.string("homepage", entry.homepage);
-            item.string("provenance", "Manually curated from the linked publisher and Chrome Web Store listing. Not an all-store search or availability guarantee.");
-            let (compatibility, note) = store::catalogue_evidence(entry.id);
-            item.string("checked", entry.checked); item.string("compatibility", compatibility);
-            item.string("compatibilityNote", note);
-        }); });
-        out.string("phase", if state.phase.is_empty() { "idle" } else { state.phase });
-        out.string("source", state.source.unwrap_or(StoreSource::Chrome).tag());
-        out.string("requestId", &state.request); out.string("extensionId", &state.id); out.string("name", &state.name); out.string("version", &state.version);
-        out.string("error", &state.error); out.bool("restart", state.restart);
-        out.string("icon", visible_icon(state));
-        let manifest = state.review.as_ref().map(|review| &review.prepared.inspection().manifest);
-        for (key, values) in [
-            ("permissions", manifest.map(|m| &m.permissions)), ("hostPermissions", manifest.map(|m| &m.host_permissions)),
-            ("contentScripts", manifest.map(|m| &m.content_script_matches)),
-            ("contentScriptDeclarations", manifest.map(|m| &m.content_script_declarations)), ("optionalPermissions", manifest.map(|m| &m.optional_permissions)),
-            ("optionalHostPermissions", manifest.map(|m| &m.optional_host_permissions)),
-        ] { out.array(key, |items| if let Some(values) = values { for value in values { items.string(value); } }); }
-    }).expect("store is a panel token"))
+    with(owner, |state| store::Snapshot {
+        shown, phase: state.phase, source: state.source.unwrap_or(StoreSource::Chrome),
+        request: &state.request, id: &state.id, name: &state.name, version: &state.version,
+        error: &state.error, restart: state.restart, icon: visible_icon(state),
+        manifest: state.review.as_ref().map(|review| &review.prepared.inspection().manifest),
+    }.json())
 }
 
 /// Exact-field validation happens before dispatch. No URL supplied by a website is accepted here.

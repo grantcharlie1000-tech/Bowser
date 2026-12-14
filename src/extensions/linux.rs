@@ -226,7 +226,7 @@ impl Package {
         Self::validate(inspection.manifest, files)
     }
 
-    fn validate(manifest: Manifest, mut files: Files) -> Result<Self, String> {
+    fn validate(mut manifest: Manifest, mut files: Files) -> Result<Self, String> {
         let config = text(&files, "manifest.json")?.to_owned();
         let Some(json::Value::Object(fields)) = json::parse(&config) else {
             return Err("Invalid extension manifest.".into());
@@ -275,6 +275,30 @@ impl Package {
         let mut scripts = Vec::new();
         let mut required = BTreeSet::new();
         required.insert("manifest.json".to_string());
+        if let Some(key) = manifest
+            .name
+            .strip_prefix("__MSG_")
+            .and_then(|s| s.strip_suffix("__"))
+        {
+            let Some(json::Value::String(locale)) = field("default_locale") else {
+                return Err("The localized name has no default locale.".into());
+            };
+            if locale.is_empty()
+                || locale.len() > 35
+                || !locale
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            {
+                return Err("The extension locale is invalid.".into());
+            }
+            let path = format!("_locales/{locale}/messages.json");
+            let messages = text(&files, &path)?;
+            if messages.len() as u64 > MAX_MANIFEST_BYTES {
+                return Err("The localized name file is too large.".into());
+            }
+            manifest.name = crate::store::localized_name(key, messages)?;
+            required.insert(path);
+        }
         let mut total = 0;
         if let Some(json::Value::Array(items)) = field("content_scripts") {
             if items.len() > MAX_DECLARATIONS {

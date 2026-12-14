@@ -51,10 +51,9 @@ impl Browser {
         }
         let uri = match page {
             None => assets::SPLIT_START_URL,
-            Some(InternalPage::Settings(_)) => assets::SETTINGS_START_URL,
+            Some(InternalPage::Settings(_) | InternalPage::Store) => assets::SETTINGS_START_URL,
             Some(InternalPage::History) => assets::HISTORY_PAGE_START_URL,
             Some(InternalPage::Downloads) => assets::DOWNLOADS_PAGE_START_URL,
-            _ => return self.panel(page).upcast(),
         };
         let id = self.active();
         let weak = Rc::downgrade(self);
@@ -81,9 +80,14 @@ impl Browser {
                         Some(InternalPage::Settings(section)) => {
                             w.settings_command(view, cmd, section, &vault)
                         }
+                        Some(InternalPage::Store) if w.reviews.borrow().contains_key(&id) => {
+                            w.review_command(view, cmd)
+                        }
+                        Some(InternalPage::Store) => {
+                            w.settings_command(view, cmd, Some(Section::Extensions), &vault)
+                        }
                         Some(InternalPage::History) => w.history_command(view, cmd),
                         Some(InternalPage::Downloads) => w.downloads_command(view, cmd),
-                        _ => {}
                     }
                 }
             ),

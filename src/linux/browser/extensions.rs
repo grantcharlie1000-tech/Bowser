@@ -13,6 +13,8 @@ use webkit6::{
 mod events;
 mod install;
 mod page;
+mod review;
+pub(super) use review::Review;
 
 pub(super) struct Runtime {
     catalog: RefCell<Catalog>,

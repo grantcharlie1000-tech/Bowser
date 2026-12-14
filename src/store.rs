@@ -1,7 +1,13 @@
 //! Bowser's small, curated catalogue and verified package preparation. The catalogue is not a
 //! Google search API. No website or catalogue metadata can grant installation consent.
-use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}};
-use crate::{crx_fetch, extensions::{self, PreparedInstall, Manifest}};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use crate::{crx_fetch, extensions::{self, Manifest}};
+#[cfg(windows)]
+use std::{fs, path::{Path, PathBuf}, sync::atomic::AtomicBool};
+#[cfg(windows)]
+use crate::extensions::PreparedInstall;
+
+pub(crate) const MAX_SNAPSHOT_BYTES: usize = 240 * 1024;
 
 pub const SOURCE_MARKER: &str = "bowser-store-source.txt";
 pub use crate::crx_fetch::{BROWSE_URL, EDGE_BROWSE_URL};
@@ -50,7 +56,7 @@ pub(crate) struct DownloadPermit;
 impl Drop for DownloadPermit {
     fn drop(&mut self) { DOWNLOAD_WORKERS.fetch_sub(1, Ordering::AcqRel); }
 }
-/// Cancelling is cooperative, so a new click must not create unlimited blocked WinHTTP threads.
+/// Cancelling is cooperative, so a new click must not create unlimited blocked network threads.
 pub(crate) fn acquire_download_permit() -> Option<DownloadPermit> {
     let mut count = DOWNLOAD_WORKERS.load(Ordering::Acquire);
     loop {
@@ -62,7 +68,9 @@ pub(crate) fn acquire_download_permit() -> Option<DownloadPermit> {
     }
 }
 
+#[cfg(windows)]
 struct Staging(PathBuf);
+#[cfg(windows)]
 impl Staging {
     fn new() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!("bowser-{}", request_id()));
@@ -70,8 +78,10 @@ impl Staging {
         Ok(Self(path))
     }
 }
+#[cfg(windows)]
 impl Drop for Staging { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
+#[cfg(windows)]
 pub struct Review {
     pub prepared: PreparedInstall,
     pub name: String,
@@ -83,6 +93,7 @@ pub struct Review {
     records_file: PathBuf,
 }
 
+#[cfg(windows)]
 impl Review {
     /// Revalidate identity ownership at consent, not only when the download began. Two windows
     /// may have prepared the same Store identity before either one was recorded.
@@ -100,6 +111,7 @@ impl Review {
     }
 }
 
+#[cfg(windows)]
 fn identity_already_present(id: &str, extensions_dir: &Path, records_file: &Path, records: &[extensions::Record]) -> bool {
     // A legacy local CRX/unpacked installation can have the same native key without a Store
     // marker. Check its key and the existing native mapping, not catalogue/source claims alone.
@@ -114,6 +126,7 @@ fn identity_already_present(id: &str, extensions_dir: &Path, records_file: &Path
     })
 }
 
+#[cfg(windows)]
 fn ensure_not_installed(id: &str, extensions_dir: &Path, records_file: &Path) -> Result<(), String> {
     let records = extensions::read_records(records_file).map_err(|error| error.to_string())?;
     if identity_already_present(id, extensions_dir, records_file, &records) {
@@ -124,6 +137,7 @@ fn ensure_not_installed(id: &str, extensions_dir: &Path, records_file: &Path) ->
 
 /// Downloads and verifies before touching a profile, then prepares its immutable, unrecorded copy.
 /// Cancellation can never commit or load. WinHTTP's finite timeouts bound a request already in flight.
+#[cfg(windows)]
 pub fn prepare(
     source: crx_fetch::StoreSource, id: &str, runtime: &str, extensions_dir: &Path, records_file: &Path, cancelled: &AtomicBool,
 ) -> Result<Review, String> {
@@ -155,6 +169,7 @@ pub fn prepare(
 /// The review-screen text for a package that did not make it from verified bytes to a staged
 /// folder. A signature or identity failure and a rejection by Bowser's own extraction rules are
 /// different facts for the user, so they are worded differently; neither is a compatibility verdict.
+#[cfg(windows)]
 fn verify_failure_message(error: &crx_fetch::FetchError) -> String {
     use crate::crx_unpack::StampError;
     const NOT_A_VERDICT: &str = "Nothing was installed. This is not a runtime compatibility verdict.";
@@ -168,6 +183,7 @@ fn verify_failure_message(error: &crx_fetch::FetchError) -> String {
     }
 }
 
+#[cfg(windows)]
 pub fn installed_source(folder: &Path) -> Option<String> {
     let path = folder.join(SOURCE_MARKER);
     let meta = fs::symlink_metadata(&path).ok()?;
@@ -178,6 +194,7 @@ pub fn installed_source(folder: &Path) -> Option<String> {
 
 /// Resolves a localized name from the validated copy, not from catalogue claims or remote HTML.
 /// Only a plain bounded locale file is read. Missing/malformed localized names fail the review.
+#[cfg(windows)]
 pub fn resolved_name(folder: &Path, manifest: &Manifest) -> Result<String, String> {
     let Some(key) = manifest.name.strip_prefix("__MSG_").and_then(|name| name.strip_suffix("__")) else { return Ok(manifest.name.clone()); };
     use extensions::json::{self, Value};
@@ -191,7 +208,12 @@ pub fn resolved_name(folder: &Path, manifest: &Manifest) -> Result<String, Strin
     let meta = fs::symlink_metadata(&path).map_err(|_| "The localized name file is missing.")?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > extensions::MAX_MANIFEST_BYTES { return Err("The localized name file is not safe to read.".into()); }
     let text = fs::read_to_string(path).map_err(|_| "The localized name file could not be read.")?;
-    let Some(Value::Object(messages)) = json::parse(&text) else { return Err("The localized name file is malformed.".into()); };
+    localized_name(key, &text)
+}
+
+pub(crate) fn localized_name(key: &str, text: &str) -> Result<String, String> {
+    use extensions::json::{self, Value};
+    let Some(Value::Object(messages)) = json::parse(text) else { return Err("The localized name file is malformed.".into()); };
     let Some((_, Value::Object(message))) = messages.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) else { return Err("The localized name message is missing.".into()); };
     let Some(Value::String(name)) = json::get(message, "message") else { return Err("The localized name message is malformed.".into()); };
     if name.is_empty() || name.chars().count() > 128 || name.chars().any(|c| c.is_control() || extensions::is_invisible_format(c)) || name.contains('$') { return Err("The localized extension name is unsafe or needs unsupported substitutions.".into()); }
@@ -251,17 +273,67 @@ fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
 
 /// The extension's icon from its verified, unpacked folder as a data URL, or empty. Every problem
 /// (no declaration, unsafe path, link, over 64 KiB, not a PNG/JPEG/GIF/WebP) simply gives no icon.
+#[cfg(windows)]
 pub fn icon_data_url(folder: &Path) -> String {
     let Some(manifest) = extensions::read_declared_file(folder, "manifest.json", extensions::MAX_MANIFEST_BYTES) else { return String::new(); };
     let Ok(manifest) = String::from_utf8(manifest) else { return String::new(); };
-    icon_candidates(&manifest).iter().take(MAX_ICON_ATTEMPTS).find_map(|path| {
-        let bytes = extensions::read_declared_file(folder, path, MAX_ICON_BYTES)?;
+    review_icon(&manifest, |path| extensions::read_declared_file(folder, path, MAX_ICON_BYTES))
+}
+
+pub(crate) fn review_icon(manifest: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> String {
+    icon_candidates(manifest).iter().take(MAX_ICON_ATTEMPTS).find_map(|path| {
+        let bytes = read(path)?;
+        if bytes.len() as u64 > MAX_ICON_BYTES { return None; }
         let mime = sniff_image_mime(&bytes)?;
         Some(format!("data:{mime};base64,{}", crate::chrome_host::protocol::base64_encode(&bytes)))
     }).unwrap_or_default()
 }
 
-#[cfg(test)]
+/// A trusted install page shows the exact, verified manifest under review.
+pub(crate) struct Snapshot<'a> {
+    pub shown: bool,
+    pub phase: &'a str,
+    pub source: crx_fetch::StoreSource,
+    pub request: &'a str,
+    pub id: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    pub error: &'a str,
+    pub restart: bool,
+    pub icon: &'a str,
+    pub manifest: Option<&'a Manifest>,
+}
+
+impl Snapshot<'_> {
+    pub fn json(&self) -> String {
+        crate::chrome_host::protocol::snap_json("store", |out| {
+            out.bool("shown", self.shown);
+            out.array("catalogue", |items| for entry in CATALOGUE { items.object(|item| {
+                item.string("id", entry.id); item.string("name", entry.name); item.string("description", entry.description);
+                item.string("publisher", entry.publisher); item.string("category", entry.category);
+                item.string("source", entry.source); item.string("homepage", entry.homepage);
+                item.string("provenance", "Manually curated from the linked publisher and Chrome Web Store listing. Not an all-store search or availability guarantee.");
+                let (compatibility, note) = catalogue_evidence(entry.id);
+                item.string("checked", entry.checked); item.string("compatibility", compatibility);
+                item.string("compatibilityNote", note);
+            }); });
+            out.string("phase", if self.phase.is_empty() { "idle" } else { self.phase });
+            out.string("source", self.source.tag());
+            out.string("requestId", self.request); out.string("extensionId", self.id); out.string("name", self.name); out.string("version", self.version);
+            out.string("error", self.error); out.bool("restart", self.restart);
+            out.string("icon", self.icon);
+            let manifest = self.manifest;
+            for (key, values) in [
+                ("permissions", manifest.map(|m| &m.permissions)), ("hostPermissions", manifest.map(|m| &m.host_permissions)),
+                ("contentScripts", manifest.map(|m| &m.content_script_matches)),
+                ("contentScriptDeclarations", manifest.map(|m| &m.content_script_declarations)), ("optionalPermissions", manifest.map(|m| &m.optional_permissions)),
+                ("optionalHostPermissions", manifest.map(|m| &m.optional_host_permissions)),
+            ] { out.array(key, |items| if let Some(values) = values { for value in values { items.string(value); } }); }
+        }).expect("store is a panel token")
+    }
+}
+
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     #[test]

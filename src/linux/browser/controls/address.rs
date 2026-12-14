@@ -42,8 +42,13 @@ impl Browser {
         self.hide_suggestions();
         opts.private = self.private(self.active());
         if !opts.from_search_field {
-            if let Some(page) = internal_page::parse_input(text).filter(|p| !p.is_store()) {
-                self.open_link(page.url(), opts.new_tab);
+            if let Some(page) = internal_page::parse_input(text) {
+                let target = if page.is_store() {
+                    Url::parse(crate::crx_fetch::BROWSE_URL).expect("store address")
+                } else {
+                    page.url()
+                };
+                self.open_link(target, opts.new_tab);
                 return;
             }
             if !opts.private
