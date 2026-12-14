@@ -56,3 +56,62 @@ pub(super) fn transfer_checked(
     }
     Err(FetchError::TooManyRedirects)
 }
+
+fn chromium_version(text: &str) -> Option<&str> {
+    let version = text
+        .strip_prefix("Chromium ")?
+        .split_ascii_whitespace()
+        .next()?;
+    (valid_prodversion(version) && version.split('.').count() == 4).then_some(version)
+}
+
+/// Ask for a package for the locally installed Chromium, if available.
+/// This probe only runs on an explicit store install. Do not read browser
+/// profiles, guess an engine version, or search the user's PATH.
+pub(crate) fn installed_chromium_version() -> Option<String> {
+    use std::process::{Command, Stdio};
+    for path in [
+        "/usr/lib/chromium/chromium",
+        "/usr/lib64/chromium-browser/chromium-browser",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/snap/bin/chromium",
+    ] {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        if let Ok(output) = Command::new("/usr/bin/timeout")
+            .args(["--kill-after=1", "3", path, "--version"])
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+            && let Ok(text) = std::str::from_utf8(&output.stdout)
+            && let Some(version) = chromium_version(text)
+        {
+            return Some(version.to_owned());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn only_use_a_real_chromium_version_for_store_requests() {
+    assert_eq!(
+        chromium_version("Chromium 145.1.2.3 built on Debian\n"),
+        Some("145.1.2.3")
+    );
+    for bad in [
+        "",
+        "Chrome 115.2.3.4",
+        "Chromium",
+        "Chromium 1.2.3",
+        "Chromium -1.2.3.4",
+        "Chromium 1.2.3.4&extra",
+        "Chromium 1..3.4",
+    ] {
+        assert_eq!(chromium_version(bad), None);
+    }
+}

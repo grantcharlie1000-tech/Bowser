@@ -406,7 +406,8 @@ fn arch() -> &'static str {
 /// `&` and escaped as one value). `prod` is `chromiumcrx`, the value an unbranded Chromium build
 /// sends (`chromecrx` is the Google Chrome build's). `v=0.0.0.0` is what Chromium sends for an
 /// extension that is not installed yet. `prodversion` is the browser's version in Chromium; here it
-/// uses the WebView2 runtime version on Windows and Bowser’s own version on Linux.
+/// uses WebView2 on Windows. Linux targets an installed Chromium for the package
+/// query when available and otherwise sends Bowser’s own version.
 ///
 /// `acceptformat` is `crx3`, not Chromium's `crx3,puff`, since this module cannot apply a `puff`
 /// package and should not advertise one. The server answers with an update manifest, never the CRX.
@@ -633,6 +634,8 @@ fn transfer_cancellable(
 mod linux;
 #[cfg(target_os = "linux")]
 use linux::transfer_checked;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::installed_chromium_version;
 
 /// [`transfer_cancellable`], where `hashed` says the caller checks the body against a hash from the
 /// HTTPS manifest, so an endpoint that serves packages over plain HTTP may be followed there.
@@ -2413,6 +2416,22 @@ mod tests {
                 Err(error) => println!("STORE_PROBE name={name} id={id} stage=verification result={error}"),
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "live network and installed Chromium, verifies one signed MV3 package without loading it"]
+    fn live_linux_store_download() {
+        let version = installed_chromium_version().expect("installed Chromium required for this probe");
+        let id = "clngdbkpkpeebahjckkjfobafhncgmne";
+        let bytes = download_crx_cancellable(StoreSource::Chrome, id, &version, &AtomicBool::new(false))
+            .expect("package offer and transfer");
+        let dest = Scratch::new();
+        let stamped = verify_and_unpack(&bytes, id, &dest.0).expect("signed package");
+        assert_eq!(stamped.id, id);
+        let inspection = crate::extensions::inspect_source(&dest.0).expect("manifest");
+        println!("STORE_PROBE target={version} id={id} verified={} manifest={} loaded=false",
+            inspection.manifest.version, inspection.manifest.manifest_version);
     }
 
     // ---- live attempt (run by hand, once) --------------------------------------------------

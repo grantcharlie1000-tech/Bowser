@@ -253,13 +253,18 @@ impl Browser {
                 let request = id.clone();
                 let flag = cancelled.clone();
                 let package = gio::spawn_blocking(move || {
+                    let installed = crx_fetch::installed_chromium_version();
                     let data = crx_fetch::download_crx_cancellable(
                         store,
                         &request,
-                        env!("CARGO_PKG_VERSION"),
+                        installed.as_deref().unwrap_or(env!("CARGO_PKG_VERSION")),
                         &flag,
                     )
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| match e {
+                        crx_fetch::FetchError::NoUpdate if installed.is_none() =>
+                            "The store offered no package for Bowser. Install Chromium to check for a compatible package or import a signed CRX file.".to_string(),
+                        _ => e.to_string(),
+                    })?;
                     if flag.load(Ordering::Acquire) {
                         return Err("Cancelled".into());
                     }
