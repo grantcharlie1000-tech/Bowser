@@ -106,7 +106,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        crate::productivity::atomic_write(path, bytes)
+        crate::productivity::replace_file(path, bytes, false)
     }
     #[cfg(windows)]
     {

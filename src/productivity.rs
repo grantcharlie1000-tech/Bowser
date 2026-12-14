@@ -1240,11 +1240,18 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// [`atomic_write`]; `write_through` also flushes the rename itself, a second flush for files where
 /// losing the latest write to a crash is acceptable but tearing is not.
 fn atomic_write_with(path: &Path, bytes: &[u8], write_through: bool) -> std::io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    replace_file(path, bytes, write_through)
+}
+
+/// A deferred save must not recreate a profile that has since been deleted.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8], write_through: bool) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let temp = parent.join(format!(".bowser-{}.tmp", crate::session::new_slot_id()));
         let mut file = fs::OpenOptions::new().write(true).mode(0o600).create_new(true).open(&temp)?;
         let result = (|| {
