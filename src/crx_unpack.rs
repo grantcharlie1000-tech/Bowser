@@ -53,6 +53,7 @@ const LOCALES_FOLDER: &str = "_locales";
 const MANIFEST_FILE_NAME: &str = "manifest.json";
 const MAX_NAME_BYTES: usize = 255;
 const COPY_CHUNK: usize = 64 * 1024;
+#[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 /// What a size-policy rejection measured: the entry that tripped the rule (bounded and stripped of
@@ -718,6 +719,12 @@ fn copy_bounded(reader: &mut impl Read, out: &mut impl Write, declared: u64) -> 
     Ok(written)
 }
 
+#[cfg(target_os = "linux")]
+fn is_link(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+#[cfg(windows)]
 fn is_link(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0

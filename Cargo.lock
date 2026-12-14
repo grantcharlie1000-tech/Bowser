@@ -36,6 +36,7 @@ dependencies = [
  "cc",
  "ed25519-compact",
  "fs2",
+ "libc",
  "pkg-config",
  "proptest",
  "psl",

@@ -38,6 +38,7 @@ mod controls;
 mod dialogs;
 mod dock;
 mod downloads;
+mod extensions;
 mod feeds;
 mod groups;
 mod hover;
@@ -59,6 +60,7 @@ mod update_ui;
 mod video;
 
 struct Shared {
+    extensions: extensions::Runtime,
     pages: super::page_memory::PageContext,
     ui: Option<super::ui::Context>,
     engines: RefCell<crate::search_engines::EngineStore>,
@@ -256,6 +258,7 @@ impl Shared {
             crate::downloads::DownloadManager::open(&profile.downloads_file())
         };
         let shared = Rc::new(Self {
+            extensions: extensions::Runtime::new(&profile),
             pages: super::page_memory::PageContext::new(profile.root()),
             ui: crate::chrome_host::ui_mode(std::env::var("BOWSER_UI").ok().as_deref(), true)
                 .then(super::ui::Context::new),
@@ -1726,6 +1729,9 @@ impl Shared {
     fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
         content.remove_all_scripts();
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
+        if !private && !self.profile.is_guest() {
+            self.extensions.scripts(content);
+        }
         if !private
             && !self.profile.is_guest()
             && crate::passwords::PasswordStore::login_events_available()

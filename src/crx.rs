@@ -1,6 +1,6 @@
 //! CRX3 parser and verifier. Pure Rust over bytes already in memory: no network, no unpacking, no
-//! WebView2. Signature maths and SHA-256 run on Windows CNG (the same primitives `updater.rs` uses),
-//! so no crypto crate is added.
+//! WebView2. Windows uses CNG for SHA-256 and signature verification.
+//! Linux uses ring. The two platforms share the frame, key and proof validation.
 //!
 //! Layout (Chromium `crx_verifier.cc`, re-read 2026-10-14): `Cr24`, LE u32 version (must be 3), LE u32
 //! header length N, N bytes of `CrxFileHeader` protobuf, then the ZIP. Every proof signs
@@ -177,7 +177,7 @@ impl<'a> VerifiedCrx<'a> {
 
 /// `a`-`p` encoding of the first 16 bytes of SHA-256 over a DER SubjectPublicKeyInfo.
 pub fn extension_id_from_public_key(spki: &[u8]) -> Option<String> {
-    Some(id_from_digest(&cng::sha256(spki)?))
+    Some(id_from_digest(&sha256(spki)?))
 }
 
 fn id_from_digest(digest: &[u8; 32]) -> String {
@@ -219,7 +219,10 @@ pub fn verify_crx3<'a>(crx: &'a [u8], expected_id: &str) -> Result<VerifiedCrx<'
     }
 
     // Every proof signs the same bytes, so hash once.
-    let digest = signed_digest(signed, archive)?;
+    #[cfg(windows)]
+    let message = signed_digest(signed, archive)?;
+    #[cfg(target_os = "linux")]
+    let message = linux::signed_message(signed, archive)?;
     let mut verified = Vec::with_capacity(parsed.proofs.len());
     let mut developer_public_key = None;
     for proof in &parsed.proofs {
@@ -227,10 +230,10 @@ pub fn verify_crx3<'a>(crx: &'a [u8], expected_id: &str) -> Result<VerifiedCrx<'
         if key.kind() != proof.kind {
             return Err(CrxError::KeyTypeMismatch);
         }
-        if !key.verify(&digest, proof.signature) {
+        if !key.verify(&message, proof.signature) {
             return Err(CrxError::SignatureInvalid);
         }
-        let key_sha256 = cng::sha256(proof.public_key).ok_or(CrxError::CryptoUnavailable)?;
+        let key_sha256 = sha256(proof.public_key).ok_or(CrxError::CryptoUnavailable)?;
         let derived_id = id_from_digest(&key_sha256);
         if derived_id == declared_id {
             developer_public_key.get_or_insert(proof.public_key);
@@ -485,6 +488,7 @@ impl PublicKey<'_> {
         }
     }
 
+    #[cfg(windows)]
     fn verify(&self, digest: &[u8; 32], signature: &[u8]) -> bool {
         match self {
             Self::Rsa { modulus, exponent } => {
@@ -659,6 +663,7 @@ fn ecdsa_der_to_p1363(signature: &[u8]) -> Option<[u8; 64]> {
 }
 
 /// SHA-256 of the context string, the LE32 length of `signed_header_data`, the data, then the archive.
+#[cfg(windows)]
 fn signed_digest(signed_header_data: &[u8], archive: &[u8]) -> Result<[u8; 32], CrxError> {
     let len = u32::try_from(signed_header_data.len())
         .map_err(|_| CrxError::MalformedSignedData("too long"))?;
@@ -677,13 +682,23 @@ fn signed_digest(signed_header_data: &[u8], archive: &[u8]) -> Result<[u8; 32], 
 // Windows CNG: SHA-256, RSA PKCS#1 v1.5 and ECDSA P-256 verification
 // ---------------------------------------------------------------------------------------------
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::sha256;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::tests;
+
+#[cfg(windows)]
 pub(crate) use cng::Sha256 as PackageSha256;
 
 /// SHA-256 of `data` (Windows CNG), or `None` when the provider is unavailable.
+#[cfg(windows)]
 pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     cng::sha256(data)
 }
 
+#[cfg(windows)]
 mod cng {
     use std::{ffi::c_void, ptr::null_mut};
 
@@ -960,7 +975,7 @@ mod cng {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) mod tests {
     use super::*;
 

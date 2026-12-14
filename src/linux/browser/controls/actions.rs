@@ -125,6 +125,9 @@ impl Browser {
                     })
                 }
             }
+            Command::ExtensionsButton { .. } if kind == ChromeView::Toolbar => {
+                self.extensions_button()
+            }
             Command::DownloadsToggle { .. } => self.action("downloads"),
             Command::Caption(CaptionAction::ToggleMaximize) => {
                 if self.window.is_maximized() {

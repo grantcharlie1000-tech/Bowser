@@ -19,7 +19,7 @@ pub mod chrome_host;
 #[cfg(windows)]
 pub mod currency;
 pub mod commands;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod crx;
 #[cfg(windows)]
 pub mod crx_fetch;
@@ -27,7 +27,7 @@ pub mod crx_fetch;
 pub mod store;
 #[cfg(windows)]
 pub mod crx_file;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub mod crx_unpack;
 #[cfg(windows)]
 pub mod default_browser;
@@ -37,6 +37,9 @@ pub mod downloads;
 pub mod efficiency;
 #[cfg(windows)]
 pub mod engine;
+#[cfg(target_os = "linux")]
+#[path = "extensions/linux.rs"]
+pub mod extensions;
 #[cfg(windows)]
 pub mod extensions;
 pub mod favicon;

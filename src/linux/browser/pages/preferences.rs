@@ -224,6 +224,7 @@ impl Browser {
                 if section == Some(Section::Passwords) {
                     vault.refresh(self, view)
                 }
+                self.send_extensions(view, host::extensions_page::Ack::None, "");
                 self.send_privacy(view);
                 self.address_settings(view, None);
                 self.keys_settings(view, keys::Ack::None, "", None);
@@ -272,7 +273,10 @@ impl Browser {
                 Action::OpenFeeds => self.show_feeds(),
                 Action::Privacy => self.privacy_dialog(),
                 Action::OpenToolbar => self.dock_panel("toolbar"),
-                Action::Refresh => self.settings_snapshot(view, Ack::None, ""),
+                Action::Refresh => {
+                    self.settings_snapshot(view, Ack::None, "");
+                    self.send_extensions(view, host::extensions_page::Ack::None, "");
+                }
                 Action::ThemeExport
                 | Action::ThemeImport
                 | Action::DownloadFolder
@@ -281,6 +285,8 @@ impl Browser {
                 Action::Profile(profile) => self.profile_command(view, profile),
                 other => self.answer(view, self.settings_action(other)),
             }
+        } else if let Some(action) = host::extensions_page::map_command(&f) {
+            self.extension_command(view, action);
         } else if let Some(action) = host::passwords_page::map_command(&f) {
             vault.command(self, view, action);
         } else if let Some(action) = address::map_command(&f) {

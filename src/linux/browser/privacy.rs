@@ -23,6 +23,13 @@ mod site;
 
 impl Shared {
     pub(super) fn configure_site(&self, manager: &UserContentManager, private: bool, url: &str) {
+        self.site_protection(manager, private, url);
+        if !private && !self.profile.is_guest() {
+            self.extensions.styles(manager);
+        }
+    }
+
+    pub(super) fn site_protection(&self, manager: &UserContentManager, private: bool, url: &str) {
         let host = engine::web_url(url)
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();

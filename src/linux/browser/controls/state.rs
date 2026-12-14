@@ -157,7 +157,7 @@ impl Browser {
                         .borrow()
                         .snapshot_for_toolbar()
                         .json(),
-                    r#"{"v":1,"t":"extbtn","on":false,"n":0,"name":""}"#.into(),
+                    self.shared.extensions.button(state.private),
                     pair,
                 ]
             }

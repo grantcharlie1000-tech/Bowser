@@ -1,0 +1,177 @@
+use super::*;
+use std::fs;
+use std::os::unix::fs::symlink;
+
+struct Sandbox(PathBuf);
+impl Sandbox {
+    fn new() -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("test-bowser-{}", crate::session::new_slot_id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn file(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+    fn sample(&self) -> Package {
+        self.file("manifest.json",r#"{
+            "manifest_version":3,"name":"Example","version":"1.2","permissions":["storage"],
+            "action":{"default_popup":"hello.html"},"options_ui":{"page":"opt.html"},
+            "content_scripts":[{"matches":["*://*.example.org/*"],"exclude_matches":["https://example.org/private/*"],
+            "js":["article.js"],"css":["article.css"],"run_at":"document_start","all_frames":true}]}"#);
+        self.file("article.js", "document.title='Example';");
+        self.file("article.css", "p{color:blue}");
+        self.file("hello.html", "<title>Hello</title>");
+        self.file("opt.html", "<title>Options</title>");
+        Package::prepare(&self.0, &self.0, false).unwrap()
+    }
+}
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn load_and_manage_the_reviewed_copy_only() {
+    let source = Sandbox::new();
+    let profile = Sandbox::new();
+    let package = source.sample();
+    let id = package.id.clone();
+    assert!(is_valid_id(&id));
+    assert!(package.storage);
+    let script = &package.scripts[0];
+    assert!(script.frames);
+    assert_eq!(script.when, Timing::Start);
+    assert_eq!(
+        script.allow,
+        [
+            "http://*.example.org/*",
+            "http://example.org/*",
+            "https://*.example.org/*",
+            "https://example.org/*"
+        ]
+    );
+    assert_eq!(script.block, ["https://example.org/private/*"]);
+    assert_eq!(package.popup.as_deref(), Some("hello.html"));
+    assert_eq!(package.options.as_deref(), Some("opt.html"));
+    source.file("article.js", "changed after review");
+    let mut catalog = Catalog::open(&profile.0, false);
+    catalog.install(package).unwrap();
+    assert!(catalog.install(source.sample()).is_err());
+    let mut catalog = Catalog::open(&profile.0, false);
+    assert_eq!(
+        catalog.active().next().unwrap().code("article.js"),
+        "document.title='Example';"
+    );
+    assert!(catalog.set("../../extensions", Some(true)).is_err());
+    assert!(
+        catalog
+            .storage_request(&id, r#"{"op":"set","arg":{"count":4}}"#)
+            .is_ok()
+    );
+    assert_eq!(
+        catalog
+            .storage_request(&id, r#"{"op":"get","arg":{"count":0,"theme":"blue"}}"#)
+            .unwrap(),
+        value!({"theme":"blue","count":4})
+    );
+    catalog.set(&id, Some(false)).unwrap();
+    assert_eq!(catalog.active().count(), 0);
+    assert!(catalog.storage_request(&id, r#"{"op":"get"}"#).is_err());
+    assert!(!catalog.entries()[0].enabled);
+    let mut catalog = Catalog::open(&profile.0, false);
+    assert_eq!(catalog.active().count(), 0);
+    catalog.set(&id, Some(true)).unwrap();
+    assert_eq!(
+        catalog
+            .storage_request(&id, r#"{"op":"get","arg":["count"]}"#)
+            .unwrap(),
+        value!({"count":4})
+    );
+    assert_eq!(Catalog::open(&profile.0, true).active().count(), 0);
+    catalog.set(&id, None).unwrap();
+    assert!(!catalog.storage_file(&id).exists());
+    assert!(Catalog::open(&profile.0, false).entries().is_empty());
+}
+
+#[test]
+fn refuses_privileged_or_ambiguous_access_and_external_files() {
+    let root = Sandbox::new();
+    root.file("script.js", "void 0");
+    for field in [
+        r#""permissions":["tabs"]"#,
+        r#""host_permissions":["<all_urls>"]"#,
+        r#""background":{"service_worker":"script.js"}"#,
+        r#""optional_permissions":["cookies"]"#,
+        r#""permissions":["storage"],"permissions":[]"#,
+    ] {
+        root.file("manifest.json",&format!(r#"{{"manifest_version":3,"name":"Test","version":"1",{field},"content_scripts":[{{"matches":["https://*/*"],"js":["script.js"]}}]}}"#));
+        assert!(
+            Package::prepare(&root.0, &root.0, false).is_err(),
+            "{field}"
+        );
+    }
+    for field in [
+        r#""matches":[]"#,
+        r#""matches":["file:///*"]"#,
+        r#""matches":["https://example.org:80/*"]"#,
+        r#""matches":["https://*/*"],"world":"MAIN""#,
+        r#""matches":["<all_urls>"],"include_globs":["allowed"]"#,
+        r#""matches":["<all_urls>"],"match_about_blank":true"#,
+        r#""matches":["<all_urls>"],"unknown":42"#,
+    ] {
+        root.file("manifest.json",&format!(r#"{{"manifest_version":3,"name":"Test","version":"1","content_scripts":[{{{field},"js":["script.js"]}}]}}"#));
+        assert!(
+            Package::prepare(&root.0, &root.0, false).is_err(),
+            "{field}"
+        );
+    }
+    let _ = root.sample();
+    symlink(root.0.join("article.js"), root.0.join("link")).unwrap();
+    assert!(matches!(
+        inspect_source(&root.0),
+        Err(ExtensionError::LinkNotAllowed)
+    ));
+    assert_eq!(
+        patterns(&["<all_urls>".into()]).unwrap(),
+        ["http://*/*", "https://*/*"]
+    );
+}
+
+#[test]
+fn does_not_overwrite_damaged_storage_or_load_modified_code() {
+    let source = Sandbox::new();
+    let profile = Sandbox::new();
+    let mut catalog = Catalog::open(&profile.0, false);
+    catalog.install(source.sample()).unwrap();
+    let mut file: Value = serde_json::from_slice(&fs::read(&catalog.file).unwrap()).unwrap();
+    file["installed"][0]["files"]["article.js"] = Value::String(base64_encode(b"modified"));
+    let changed = serde_json::to_vec(&file).unwrap();
+    fs::write(&catalog.file, &changed).unwrap();
+    let mut after = Catalog::open(&profile.0, false);
+    assert!(after.error.is_some());
+    assert!(after.install(source.sample()).is_err());
+    assert_eq!(fs::read(&catalog.file).unwrap(), changed);
+}
+
+#[test]
+fn signed_package_is_staged_privately_and_always_cleaned_up() {
+    use std::io::{Cursor, Write};
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    z.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.write_all(br#"{"manifest_version":3,"version":"1.0","name":"Signed example","content_scripts":[{"matches":["https://example.org/*"],"js":["script.js"]}]}"#).unwrap();
+    z.start_file("script.js", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    z.write_all(b"document.title='Hello'").unwrap();
+    let zip = z.finish().unwrap().into_inner();
+    let (mut bytes, _, _) = crate::crx::tests::signed_crx_for_tests(&zip);
+    let stage = Sandbox::new();
+    let (inspection, files) = source::unpack(&stage.0, &bytes).unwrap();
+    let package = Package::validate(inspection.manifest, files).unwrap();
+    assert_eq!(package.manifest.name, "Signed example");
+    *bytes.last_mut().unwrap() ^= 1;
+    assert!(source::unpack(&stage.0, &bytes).is_err());
+    assert_eq!(fs::read_dir(&stage.0).unwrap().count(), 0);
+}

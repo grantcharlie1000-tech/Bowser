@@ -347,6 +347,110 @@ def welcome_test(root, base):
     print("First run, browser import, bookmarks bar and custom shortcut passed", flush=True)
 
 
+def extension_test(root, base):
+    data = root / "Extensions"
+    source = root / "Page counter"
+    source.mkdir()
+    manifest = {
+        "name": "Page counter", "version": "1.0", "manifest_version": 3,
+        "permissions": ["storage"], "action": {"default_popup": "popup.html"},
+        "options_ui": {"page": "settings.html"},
+        "content_scripts": [{
+            "matches": ["http://127.0.0.1/*"], "exclude_matches": ["http://127.0.0.1/other*"],
+            "js": ["page.js"], "css": ["style.css"],
+        }],
+    }
+    (source / "manifest.json").write_text(json.dumps(manifest))
+    (source / "page.js").write_text("""
+        (async () => {
+            const {count} = await chrome.storage.local.get({count: 0});
+            await chrome.storage.local.set({count: count + 1});
+            const el = document.createElement("h2");
+            document.body.append(el);
+            if (getComputedStyle(el).color === "rgb(0, 128, 0)") el.textContent = "Count " + (count + 1);
+        })();
+    """)
+    (source / "style.css").write_text("h2 { color: green !important }")
+    (source / "settings.html").write_text("<h1>Counter preferences</h1>")
+    (source / "popup.html").write_text('<h1>Reading</h1><script src="popup.js"></script>')
+    (source / "popup.js").write_text("""
+        browser.storage.local.get({count: 0}).then(({count}) => {
+            document.querySelector("h1").textContent = "Views so far " + count;
+        });
+    """)
+    settings = "bowser://settings/extensions"
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Install unpacked…")
+        window(proc, "Choose an extension folder")
+        key("ctrl+l", "ctrl+a")
+        # Prefix the path until typing is complete to keep GTK from completing /tmp.
+        xdo("type", "--delay", "3", "--", "x" + str(source))
+        key("Home", "Delete", "End", "Return")
+        review = window(proc, "Review extension")
+        accessible("http://127.0.0.1/*")
+        accessible("Install extension", "button")
+        # GTK 4 does not report screen coordinates for native dialog buttons.
+        geometry = dict(item.split("=") for item in xdo("getwindowgeometry", "--shell", review).splitlines())
+        xdo("mousemove", "--window", review, str(int(geometry["WIDTH"]) - 64),
+            str(int(geometry["HEIGHT"]) - 18), "click", "1")
+        accessible("Page counter on")
+        (source / "page.js").write_text("throw new Error('unreviewed change')")
+        visit(base + "/page.html")
+        accessible("Count 1", "heading")
+        press_control("Open Page counter")
+        window(proc, "Extension — Page counter")
+        accessible("Views so far 1", "heading")
+        key("Escape")
+        window(proc, "Agent fixture")
+        visit(base + "/other.html")
+        window(proc, "Agent other")
+        key("ctrl+shift+p")
+        visit(base + "/page.html")
+        window(proc, "Private · Agent fixture")
+        key("ctrl+w")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Open Page counter popup")
+        window(proc, "Extension — Page counter")
+        accessible("Views so far 1", "heading")
+        key("Escape")
+        window(proc, "Settings")
+        press_control("Options for Page counter")
+        window(proc, "Options — Page counter")
+        accessible("Counter preferences", "heading")
+        key("Escape")
+        window(proc, "Settings")
+        key("ctrl+shift+w")
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        accessible("Count 2", "heading")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Page counter on")
+        catalog = data / "extensions-linux.json"
+        until(lambda: not json.loads(catalog.read_text())["installed"][0]["enabled"], "disabled extension")
+        visit(base + "/page.html")
+        window(proc, "Agent fixture")
+        visit(settings)
+        window(proc, "Settings")
+        press_control("Page counter on")
+        press_control("Open Page counter popup")
+        window(proc, "Extension — Page counter")
+        accessible("Views so far 2", "heading")
+        key("Escape")
+        window(proc, "Settings")
+        press_control("Remove Page counter")
+        accessible("Confirm removing Page counter")
+        key("Tab", "Return")
+        until(lambda: not json.loads(catalog.read_text())["installed"], "extension removal")
+        assert not list(data.glob("storage-ext-*.json"))
+        key("ctrl+shift+w")
+    print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+
+
 def settings_test(root, base):
     data = root / "Preferences"
     data.mkdir()
@@ -798,6 +902,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            extension_test(Path(temp), url)
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)
             layout_test(Path(temp), url)

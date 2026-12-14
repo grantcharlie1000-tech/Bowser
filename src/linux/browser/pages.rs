@@ -112,7 +112,7 @@ impl Browser {
         view.upcast()
     }
 
-    fn showing(&self, view: &WebView) -> bool {
+    pub(super) fn showing(&self, view: &WebView) -> bool {
         self.stack.visible_child().as_ref() == Some(view.upcast_ref())
     }
 

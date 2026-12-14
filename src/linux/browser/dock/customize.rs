@@ -263,7 +263,7 @@ impl Browser {
             Err(e) => return self.message(&e),
         };
         let content = webkit6::UserContentManager::new();
-        self.shared.configure_site(&content, false, &app.url);
+        self.shared.site_protection(&content, false, &app.url);
         let v = WebView::builder()
             .user_content_manager(&content)
             .network_session(&network)
