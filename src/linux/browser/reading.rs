@@ -30,12 +30,16 @@ pub(super) fn inject(content: &webkit6::UserContentManager, spatial: bool) {
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Page {
+    meta: Option<theme::Rgba>,
+    icon: Option<theme::Rgba>,
     reader: reader::TabState,
     translation: tr::TabState,
 }
 
 impl Page {
     pub(super) fn reset(&mut self) {
+        self.meta = None;
+        self.icon = None;
         self.reader.reset();
         self.translation.reset();
     }
@@ -176,6 +180,55 @@ impl Browser {
     fn reading_state(&self, id: TabId) -> Page {
         self.reading.borrow().get(&id).copied().unwrap_or_default()
     }
+    pub(super) fn page_colour(&self, id: TabId) -> Option<theme::Rgba> {
+        let page = self.reading_state(id);
+        page.meta.or(page.icon)
+    }
+
+    pub(super) fn icon_colour(&self, id: TabId, icon: Option<&gtk::gdk_pixbuf::Pixbuf>) {
+        let colour = icon.and_then(|image| {
+            // The toolbar already scaled this icon to 32x32.
+            let mut bgra = [0; 32 * 32 * 4];
+            gdk::Texture::for_pixbuf(image).download(&mut bgra, 32 * 4);
+            theme::dominant_colour(&bgra)
+        });
+        self.reading.borrow_mut().entry(id).or_default().icon = colour;
+    }
+
+    pub(super) fn sample_page_colour(self: &Rc<Self>, id: TabId) {
+        if !self.shared.settings.borrow().themes.accent_from_page {
+            return;
+        }
+        let Some(doc) = Document::new(self, id) else {
+            return;
+        };
+        doc.view.clone().evaluate_javascript(
+            crate::theme_custom::PAGE_COLOUR_SCRIPT,
+            Some(WORLD),
+            None,
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[weak(rename_to=w)]
+                self,
+                move |result| {
+                    if !doc.current(&w) {
+                        return;
+                    }
+                    let meta = result
+                        .ok()
+                        .and_then(|v| v.to_json(0))
+                        .as_deref()
+                        .and_then(crate::theme_custom::parse_page_colour);
+                    w.reading.borrow_mut().entry(id).or_default().meta = meta;
+                    if w.active() == id {
+                        w.refresh_controls();
+                        w.panel_layout();
+                    }
+                }
+            ),
+        );
+    }
+
     fn target_language(&self) -> String {
         tr::target_language(&self.shared.settings.borrow().translate_target)
     }

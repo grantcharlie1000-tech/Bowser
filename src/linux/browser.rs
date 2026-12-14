@@ -61,6 +61,7 @@ mod update_ui;
 mod video;
 
 struct Shared {
+    appearance: preferences::Desktop,
     cookie_dates: Option<Rc<privacy::CookieDates>>,
     trace: Log,
     benchmark: bool,
@@ -308,6 +309,7 @@ impl Shared {
                 .and_then(|manager| privacy::CookieDates::start(manager, storage))
         };
         let shared = Rc::new(Self {
+            appearance: preferences::Desktop::new(),
             cookie_dates,
             trace,
             benchmark: options.benchmark_log.is_some(),
@@ -1390,9 +1392,9 @@ impl Browser {
                     .and_then(|texture| gdk::pixbuf_get_from_texture(&texture))
                     .and_then(|image| {
                         image.scale_simple(32, 32, gtk::gdk_pixbuf::InterpType::Bilinear)
-                    })
-                    .and_then(|image| image.save_to_bufferv("png", &[]).ok());
-                if let Some(bytes) = icon {
+                    });
+                w.icon_colour(id, icon.as_ref());
+                if let Some(bytes) = icon.and_then(|image| image.save_to_bufferv("png", &[]).ok()) {
                     if !private
                         && !w.shared.profile.is_guest()
                         && let Some(url) = v.uri().as_deref().and_then(engine::web_url)
@@ -1460,6 +1462,7 @@ impl Browser {
                                     .or_default()
                                     .loaded_in_background();
                             }
+                            w.sample_page_colour(id);
                             w.preview_later(id, view);
                             w.feed_probe(id, view);
                             w.reader_action(id, reader::Action::Probe);

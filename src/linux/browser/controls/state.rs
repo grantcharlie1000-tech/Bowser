@@ -8,18 +8,37 @@ use crate::{
 impl Browser {
     pub(in crate::linux::browser) fn browser_palette(&self) -> (theme::Palette, theme::Appearance) {
         let settings = self.shared.settings.borrow();
-        let dark =
-            gtk::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
         let (palette, appearance) = theme::themed(
-            if dark {
-                theme::Appearance::Dark
-            } else {
-                theme::Appearance::Light
-            },
+            self.shared.appearance.chrome.get(),
             true,
-            &crate::theme_custom::user_theme(&settings, None, None),
+            &crate::theme_custom::user_theme(
+                &settings,
+                self.desktop_accent(),
+                self.page_colour(self.active()),
+            ),
         );
-        (palette, appearance)
+        let look = settings
+            .private_theme
+            .appearance(self.private(self.active()), appearance);
+        if look == appearance {
+            (palette, appearance)
+        } else {
+            (theme::palette(look, true).clone(), look)
+        }
+    }
+
+    fn desktop_accent(&self) -> Option<theme::Rgba> {
+        let style = self.window.style_context();
+        let colour = style
+            .lookup_color("accent_bg_color")
+            .or_else(|| style.lookup_color("theme_selected_bg_color"))?;
+        let channel = |n: f32| (n * 255.).round() as u8;
+        Some(theme::Rgba {
+            r: channel(colour.red()),
+            g: channel(colour.green()),
+            b: channel(colour.blue()),
+            a: 255,
+        })
     }
 
     pub(in crate::linux::browser) fn view_state(&self) -> wire::ViewState {

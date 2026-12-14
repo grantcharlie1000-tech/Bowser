@@ -22,7 +22,7 @@ jobs:
       - name: Install GTK, WebKitGTK and desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool desktop-file-utils curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu python3-gi gir1.2-atspi-2.0 at-spi2-core libsecret-tools gnome-keyring
+          sudo apt-get install -y build-essential pkg-config libwebkitgtk-6.0-dev dbus-x11 xvfb xauth xdotool imagemagick desktop-file-utils curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu python3-gi gir1.2-atspi-2.0 at-spi2-core libsecret-tools gnome-keyring
           rustup default stable
       - name: Run Rust tests
         run: cargo test --locked --all-features

@@ -55,20 +55,99 @@ fn hours(text: &str) -> Result<(u16, u16), String> {
     }
 }
 
+pub(super) struct Desktop {
+    pub(super) chrome: Cell<Appearance>,
+    system: Option<gio::Settings>,
+    prefer_dark: bool,
+}
+
+impl Desktop {
+    pub(super) fn new() -> Self {
+        let system = gio::SettingsSchemaSource::default()
+            .and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+            .filter(|s| s.has_key("color-scheme"))
+            .map(|schema| gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, None));
+        Self {
+            system,
+            chrome: Cell::new(Appearance::Light),
+            prefer_dark: gtk::Settings::default()
+                .is_some_and(|s| s.is_gtk_application_prefer_dark_theme()),
+        }
+    }
+
+    fn look(&self, gtk: &gtk::Settings) -> Appearance {
+        let scheme = self.system.as_ref().map(|s| s.string("color-scheme"));
+        match scheme.as_deref() {
+            Some("prefer-dark") => Appearance::Dark,
+            Some("prefer-light") => Appearance::Light,
+            _ if self.prefer_dark
+                || gtk
+                    .gtk_theme_name()
+                    .is_some_and(|n| n.to_ascii_lowercase().contains("dark")) =>
+            {
+                Appearance::Dark
+            }
+            _ => Appearance::Light,
+        }
+    }
+}
+
 impl Shared {
     fn apply_theme(&self) {
         let Some(gtk) = gtk::Settings::default() else {
             return;
         };
         let now = glib::DateTime::now_local().map_or(0, |t| (60 * t.hour() + t.minute()) as u16);
-        match self.settings.borrow().themes.scheduled_look(now) {
-            None => gtk.reset_property("gtk-application-prefer-dark-theme"),
-            Some(look) => gtk.set_gtk_application_prefer_dark_theme(look == Appearance::Dark),
+        let s = self.settings.borrow();
+        let chrome = s
+            .themes
+            .scheduled_look(now)
+            .unwrap_or_else(|| self.appearance.look(&gtk));
+        let changed = self.appearance.chrome.replace(chrome) != chrome;
+        // WebKit takes prefers-color-scheme from GTK. The controls use the
+        // browser's own palette so a site preference cannot recolour them.
+        let web_dark = match s.website_appearance {
+            settings::WebsiteAppearance::Light => false,
+            settings::WebsiteAppearance::Dark => true,
+            settings::WebsiteAppearance::Auto => chrome == Appearance::Dark,
+        };
+        if gtk.is_gtk_application_prefer_dark_theme() != web_dark {
+            gtk.set_gtk_application_prefer_dark_theme(web_dark);
+        }
+        if changed {
+            for w in self.windows.borrow().iter() {
+                w.panel_layout();
+                w.refresh_controls();
+                w.refresh_page_theme();
+            }
         }
     }
 
     pub(super) fn watch_theme(self: &Rc<Self>) {
         self.apply_theme();
+        if let Some(system) = &self.appearance.system {
+            system.connect_changed(
+                Some("color-scheme"),
+                glib::clone!(
+                    #[weak(rename_to=shared)]
+                    self,
+                    move |_, _| shared.apply_theme()
+                ),
+            );
+        }
+        if let Some(gtk) = gtk::Settings::default() {
+            gtk.connect_gtk_theme_name_notify(glib::clone!(
+                #[weak(rename_to=shared)]
+                self,
+                move |_| {
+                    shared.apply_theme();
+                    for w in shared.windows.borrow().iter() {
+                        w.refresh_controls();
+                        w.refresh_page_theme();
+                    }
+                }
+            ));
+        }
         glib::timeout_add_seconds_local(
             60,
             glib::clone!(
@@ -88,6 +167,17 @@ impl Shared {
 }
 
 impl Browser {
+    fn refresh_page_theme(&self) {
+        if let Some(view) = self.stack.visible_child().and_downcast::<WebView>()
+            && view
+                .uri()
+                .as_deref()
+                .is_some_and(|uri| uri.starts_with("bowser-ui://app/"))
+        {
+            crate::linux::ui::send(&view, &[self.view_state().theme_only().to_json()]);
+        }
+    }
+
     pub(super) fn apply_page_preferences(&self, id: TabId, view: &WebView) {
         let s = self.shared.settings.borrow();
         if let Some(settings) = WebViewExt::settings(view) {
@@ -260,11 +350,14 @@ impl Browser {
             .then_some(s.page_tools.spatial_nav);
         let scope = old.page_tools.zoom_scope != s.page_tools.zoom_scope;
         let pages = scope || old.default_zoom != s.default_zoom || old.font_size != s.font_size;
+        let recolour = !old.themes.accent_from_page && s.themes.accent_from_page;
         let retention_changed = old.history_retention != s.history_retention;
         history_retention::set_current(s.history_retention);
         crate::spoiler_feed::set_enabled(s.spoiler.enabled && s.spoiler.feed);
-        let theme_changed =
-            s.themes != old.themes || s.theme != old.theme || s.theme_accent != old.theme_accent;
+        let theme_changed = s.themes != old.themes
+            || s.theme != old.theme
+            || s.theme_accent != old.theme_accent
+            || s.website_appearance != old.website_appearance;
         self.shared.settings.replace(s);
         if theme_changed {
             self.shared.apply_theme();
@@ -290,14 +383,7 @@ impl Browser {
             }
             w.panel_layout();
             w.refresh_controls();
-            if let Some(view) = w.stack.visible_child().and_downcast::<WebView>()
-                && view
-                    .uri()
-                    .as_deref()
-                    .is_some_and(|uri| uri.starts_with("bowser-ui://app/"))
-            {
-                crate::linux::ui::send(&view, &[w.view_state().theme_only().to_json()]);
-            }
+            w.refresh_page_theme();
             if tile_look && w.model.borrow().split.is_some() {
                 w.detach_tiles();
                 w.show_active();
@@ -308,6 +394,9 @@ impl Browser {
                 w.sync()
             }
             for (&id, view) in w.views.borrow().iter() {
+                if recolour {
+                    w.sample_page_colour(id);
+                }
                 if pages {
                     w.apply_page_preferences(id, view)
                 }

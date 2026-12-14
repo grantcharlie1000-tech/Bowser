@@ -35,6 +35,24 @@ class Pages(http.server.BaseHTTPRequestHandler):
                 window.onresize = () => document.title = "Panel {page[-1]} " + innerWidth + "x" + innerHeight;
                 window.onresize();
                 </script>""".encode()
+        elif page == "/appearance":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = b"""<meta name="theme-color" content="#fd305c">
+              <style>
+                body { background:white; color:black }
+                @media (prefers-color-scheme:dark) { body { background:#222; color:#eee } }
+              </style>
+              <body>Appearance
+              <script>
+                const match = matchMedia('(prefers-color-scheme:dark)');
+                function report() {
+                    document.title = "Website " + (match.matches ? "dark" : "light") +
+                        (getComputedStyle(document.documentElement).filter === 'none' ? " original" : " inverted");
+                }
+                report();
+                setInterval(report, 200);
+              </script>"""
         elif page == "/metadata":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -999,6 +1017,40 @@ def language_test(root, base):
     print("Installed OCR language selection passed", flush=True)
 
 
+def appearance_test(root, base):
+    def toolbar():
+        return subprocess.check_output([
+            "import", "-window", "root", "-crop", "1x1+1031+18", "-depth", "8", "rgb:-",
+        ])
+
+    def colour(dark, red):
+        r, g, b = toolbar()
+        return (g < 120 if dark else g > 160) and (r - g > 20 if red else r - g < 15)
+
+    for chrome, website in (("light", "dark"), ("dark", "light")):
+        data = root / ("Theme-" + chrome)
+        data.mkdir()
+        (data / "settings.txt").write_text(
+            f"theme_schedule=none\ntheme_look={chrome}\nwebsite_appearance={website}\n"
+            f"private_theme={website}\ntheme_colouring=unified\ntheme_accent=#2584cc\ntheme_accent_page=true\n"
+        )
+        with start("--data-dir", data, base + "/appearance") as proc:
+            title = f"Website {website} original"
+            window(proc, title)
+            until(lambda: colour(chrome == "dark", True), "toolbar tinted by theme-color")
+            key("ctrl+shift+p")
+            window(proc, "Private")
+            until(lambda: colour(website == "dark", False), "private colour without the regular accent")
+            key("ctrl+w")
+            window(proc, title)
+            until(lambda: colour(chrome == "dark", True), "regular tab colour restored")
+            visit(base + "/page.html")
+            window(proc, "Agent fixture")
+            until(lambda: colour(chrome == "dark", False), "old page accent removed")
+            key("ctrl+shift+w")
+    print("Independent website and browser themes, private preference and page accents passed", flush=True)
+
+
 def settings_test(root, base):
     data = root / "Preferences"
     data.mkdir()
@@ -1466,6 +1518,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            appearance_test(Path(temp), url)
             privacy_test(Path(temp), url)
             vault_test(Path(temp), url)
             downloads_test(Path(temp), url)

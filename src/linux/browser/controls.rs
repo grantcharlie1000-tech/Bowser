@@ -23,7 +23,61 @@ struct Surface {
     last: RefCell<Vec<String>>,
 }
 
+// Keep the GTK window buttons and margins in the active tab's palette.
+// Different windows can show different site colours and private themes.
+struct Caption {
+    scope: String,
+    provider: gtk::CssProvider,
+    display: gdk::Display,
+    last: Cell<Option<(theme::Rgba, theme::Rgba)>>,
+}
+
+impl Caption {
+    fn new(window: &gtk::ApplicationWindow) -> Self {
+        let scope = format!("bowser-{}", session::new_slot_id());
+        window.add_css_class(&scope);
+        let display = gtk::prelude::WidgetExt::display(window);
+        let provider = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+        Self {
+            scope,
+            provider,
+            display,
+            last: Cell::default(),
+        }
+    }
+
+    fn paint(&self, palette: &theme::Palette) {
+        let pair = (palette.window, palette.caption_glyph);
+        if self.last.replace(Some(pair)) == Some(pair) {
+            return;
+        }
+        let scope = &self.scope;
+        let bg = host::css_colour(pair.0);
+        let fg = host::css_colour(pair.1);
+        self.provider.load_from_data(&format!(
+            "window.{scope}:not(.bowser-cutouts), .{scope} .bowser-header, .{scope} .bowser-floating {{
+                background-color: {bg}; color: {fg};
+            }}
+            .{scope} .bowser-header button, .{scope} .bowser-floating button {{ color: {fg}; }}
+            .{scope} .bowser-header button:hover, .{scope} .bowser-floating button:hover {{ background: alpha({fg}, .1); }}
+            .{scope} .bowser-header button.close:hover {{ background: #cf3341; color: white; }}"
+        ));
+    }
+}
+
+impl Drop for Caption {
+    fn drop(&mut self) {
+        gtk::style_context_remove_provider_for_display(&self.display, &self.provider);
+    }
+}
+
 pub(super) struct Controls {
+    caption: Caption,
     engine: RefCell<Option<String>>,
     toolbar: Surface,
     suggestions: suggestions::Suggestions,
@@ -143,6 +197,7 @@ impl Browser {
         let open = self.callback(|w| w.action("new"));
         add.connect_clicked(move |_| open());
         let chrome = Controls {
+            caption: Caption::new(&self.window),
             add: add.clone(),
             engine: RefCell::default(),
             suggestions: Default::default(),
@@ -351,6 +406,7 @@ impl Browser {
                 w.hide_suggestions();
                 c.editing.set(false)
             }
+            c.caption.paint(&w.browser_palette().0);
             w.sync_bookmark_bar();
             c.tabs.refresh(w.control_state(ChromeView::Tabs));
             c.toolbar.refresh(w.control_state(ChromeView::Toolbar));
