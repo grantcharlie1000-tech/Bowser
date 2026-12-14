@@ -376,7 +376,7 @@ def key(*keys):
     xdo("key", "--delay", "70", *keys)
 
 
-def accessible(name, role=None, visible=True, focused=False):
+def accessible(name, role=None, visible=True, focused=False, value=None):
     # Query WebKitGTK's actual accessibility tree. The same check covers the actions'
     # accessible names, the HTML handoff and a variety of system fonts and themes.
     import gi
@@ -397,6 +397,8 @@ def accessible(name, role=None, visible=True, focused=False):
             matches = name.fullmatch(label) if isinstance(name, re.Pattern) else label == name
             if matches and (role_id is None or node.get_role() == role_id):
                 if focused and not node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                    return
+                if value is not None and Atspi.Text.get_text(node, 0, -1) != value:
                     return
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
@@ -1729,6 +1731,22 @@ def presets_test(root, base):
     print("Layout presets preserve the starting layout across restarts", flush=True)
 
 
+def settings_address_test(root, base):
+    with start("--data-dir", root / "Settings links", base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        accessible("Address and search bar", "entry")
+        key("ctrl+comma")
+        window(proc, "Settings")
+        settings_ready()
+        accessible("Address and search bar", "entry", value="bowser://settings/passwords")
+        press_control("General", "button")
+        accessible("Address and search bar", "entry", value="bowser://settings/profile")
+        press_control("Appearance", "button")
+        accessible("Address and search bar", "entry", value="bowser://settings/appearance")
+        key("ctrl+shift+w")
+    print("Settings shortcut and address changes between sections passed", flush=True)
+
+
 def caption_test(root, base):
     for side, title, edge, close in (("vertical", "false", 215, 166), ("vertical-right", "true", 945, 1136)):
         data = root / f"Caption {side}"
@@ -2061,6 +2079,7 @@ if __name__ == "__main__":
             hover_test(Path(temp), url)
             autohide_test(Path(temp), url)
             presets_test(Path(temp), url)
+            settings_address_test(Path(temp), url)
             caption_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)

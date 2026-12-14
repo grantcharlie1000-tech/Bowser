@@ -78,6 +78,11 @@ impl Browser {
 
     pub(super) fn control_action(self: &Rc<Self>, kind: ChromeView, cmd: Command) {
         let Some(c) = self.controls.get() else { return };
+        // The blank tab's WebKit focus message can arrive after navigation
+        // has moved focus to the page. It must not freeze the old address.
+        if matches!(cmd, Command::Focus(true)) && !c.toolbar.view.is_focus() {
+            return;
+        }
         if matches!(
             cmd,
             Command::Tip { .. } | Command::TipOff | Command::Hover(_)
