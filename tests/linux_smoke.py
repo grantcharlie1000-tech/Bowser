@@ -397,16 +397,44 @@ def extension_test(root, base):
         "name": "Page counter", "version": "1.0", "manifest_version": 3,
         "permissions": ["storage"], "action": {"default_popup": "popup.html"},
         "options_ui": {"page": "settings.html"},
+        "background": {"service_worker": "worker.js", "type": "module"},
         "content_scripts": [{
             "matches": ["http://127.0.0.1/*"], "exclude_matches": ["http://127.0.0.1/other*"],
             "js": ["page.js"], "css": ["style.css"],
         }],
     }
     (source / "manifest.json").write_text(json.dumps(manifest))
-    (source / "page.js").write_text("""
-        (async () => {
+    (source / "worker.js").write_text("""
+        import { nextVisit } from './visits.js';
+        chrome.runtime.onMessage.addListener((request, sender, answer) => {
+            if (sender.id !== chrome.runtime.id) throw new Error("Wrong extension");
+            if (request === "visit" && sender.url.startsWith("http://127.0.0.1:")) {
+                return nextVisit();
+            }
+            if (request === "read" && sender.url === chrome.runtime.getURL("popup.html")) {
+                chrome.storage.local.get({count: 0}, answer);
+                return true;
+            }
+        });
+    """)
+    (source / "visits.js").write_text("""
+        export async function nextVisit() {
             const {count} = await chrome.storage.local.get({count: 0});
             await chrome.storage.local.set({count: count + 1});
+            return {count};
+        }
+    """)
+    (source / "page.js").write_text("""
+        (async () => {
+            const changed = new Promise(resolve => {
+                chrome.storage.onChanged.addListener((changes, area) => {
+                    if (area === "local" && changes.count) resolve(changes.count.newValue);
+                });
+            });
+            const {count} = await chrome.runtime.sendMessage("visit");
+            if (await changed !== count + 1) return;
+            if (!(await chrome.storage.local.getKeys()).includes("count")) return;
+            if (await chrome.storage.local.getBytesInUse("count") < 6) return;
             const el = document.createElement("h2");
             document.body.append(el);
             if (getComputedStyle(el).color === "rgb(0, 128, 0)") el.textContent = "Count " + (count + 1);
@@ -416,7 +444,7 @@ def extension_test(root, base):
     (source / "settings.html").write_text("<h1>Counter preferences</h1>")
     (source / "popup.html").write_text('<h1>Reading</h1><script src="popup.js"></script>')
     (source / "popup.js").write_text("""
-        browser.storage.local.get({count: 0}).then(({count}) => {
+        browser.runtime.sendMessage("read", ({count}) => {
             document.querySelector("h1").textContent = "Views so far " + count;
         });
     """)

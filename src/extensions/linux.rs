@@ -50,6 +50,8 @@ pub(crate) struct Package {
     pub config: String,
     pub storage: bool,
     pub scripts: Vec<Script>,
+    pub background: Option<Background>,
+    pub action: bool,
     pub popup: Option<String>,
     pub options: Option<String>,
     pub files: Files,
@@ -148,6 +150,66 @@ fn text<'a>(files: &'a Files, path: &str) -> Result<&'a str, String> {
     Ok(value.trim_start_matches('\u{feff}'))
 }
 
+#[derive(Debug)]
+pub(crate) enum Background {
+    Page(String),
+    Scripts { paths: Vec<String>, module: bool },
+}
+
+impl Background {
+    fn parse(files: &Files, value: &json::Value, version: u8) -> Result<Self, String> {
+        let invalid = "Choose a local background page or local background scripts.";
+        let json::Value::Object(fields) = value else {
+            return Err(invalid.into());
+        };
+        let field = |key| json::get(fields, key);
+        let known = |names: &[&str]| fields.iter().all(|(k, _)| names.contains(&k.as_str()));
+        let (paths, module) = if version == 3 {
+            let Some(json::Value::String(path)) = field("service_worker") else {
+                return Err(invalid.into());
+            };
+            let module = match field("type") {
+                None => false,
+                Some(json::Value::String(s)) if s == "module" => true,
+                _ => return Err(invalid.into()),
+            };
+            if !known(&["service_worker", "type"]) {
+                return Err(invalid.into());
+            }
+            (vec![path.clone()], module)
+        } else {
+            if !matches!(field("persistent"), None | Some(json::Value::Bool(_))) {
+                return Err(invalid.into());
+            }
+            if let Some(json::Value::String(path)) = field("page") {
+                if !known(&["page", "persistent"]) || asset_type(path) != Some("text/html") {
+                    return Err(invalid.into());
+                }
+                text(files, path)?;
+                return Ok(Self::Page(path.clone()));
+            }
+            if !known(&["scripts", "persistent"]) {
+                return Err(invalid.into());
+            }
+            (
+                string_list(fields, "scripts").map_err(|e| e.to_string())?,
+                false,
+            )
+        };
+        if paths.is_empty() || paths.len() > MAX_DECLARATIONS {
+            return Err(invalid.into());
+        }
+        let mut bytes = 0;
+        for path in &paths {
+            bytes += text(files, path)?.len();
+            if asset_type(path) != Some("text/javascript") || bytes > MAX_INJECTED_BYTES {
+                return Err(invalid.into());
+            }
+        }
+        Ok(Self::Scripts { paths, module })
+    }
+}
+
 impl Package {
     pub fn prepare(profile: &Path, path: &Path, crx: bool) -> Result<Self, String> {
         let (inspection, files) = if crx {
@@ -171,7 +233,6 @@ impl Package {
         };
         let field = |key| json::get(&fields, key);
         let unsupported = [
-            "background",
             "devtools_page",
             "declarative_net_request",
             "chrome_url_overrides",
@@ -244,7 +305,15 @@ impl Package {
             }
         });
         let options = declared_page(config.as_bytes(), PageKind::Options);
-        if popup.is_none() && options.is_none() {
+        let background = field("background")
+            .map(|v| Background::parse(&files, v, manifest.manifest_version))
+            .transpose()?;
+        let action = background.is_some()
+            && matches!(
+                field("action").or_else(|| field("browser_action")),
+                Some(json::Value::Object(_))
+            );
+        if popup.is_none() && options.is_none() && background.is_none() {
             if scripts.is_empty() {
                 return Err(
                     "This extension has no supported content scripts, popup or options page."
@@ -273,11 +342,17 @@ impl Package {
             config,
             storage,
             scripts,
+            background,
+            action,
             popup,
             options,
             files,
         })
     }
+    pub fn has_button(&self) -> bool {
+        self.popup.is_some() || self.action
+    }
+
     pub fn code(&self, name: &str) -> &str {
         text(&self.files, name).expect("validated extension file")
     }
@@ -534,6 +609,24 @@ impl Catalog {
         };
         let mut changes = serde_json::Map::new();
         match request["op"].as_str().ok_or(invalid)? {
+            "getKeys" => return Ok(value!(data.keys().collect::<Vec<_>>())),
+            "getBytesInUse" => {
+                let requested = if arg.is_null() {
+                    None
+                } else {
+                    Some(names()?.into_iter().collect::<BTreeSet<_>>())
+                };
+                let size = data
+                    .iter()
+                    .filter(|(key, _)| {
+                        requested
+                            .as_ref()
+                            .is_none_or(|set| set.contains(key.as_str()))
+                    })
+                    .map(|(key, value)| key.len() + value.to_string().len())
+                    .sum::<usize>();
+                return Ok(value!(size));
+            }
             "get" => {
                 if arg.is_null() {
                     return Ok(Value::Object(data));

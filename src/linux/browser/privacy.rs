@@ -77,7 +77,7 @@ impl Shared {
         for w in self.windows.borrow().iter() {
             for (&id, v) in w.views.borrow().iter() {
                 if let Some(m) = v.user_content_manager() {
-                    self.configure_content(&m, w.private(id));
+                    self.configure_content(&m, v, w.private(id));
                     self.configure_site(&m, w.private(id), &v.uri().unwrap_or_default());
                 }
             }

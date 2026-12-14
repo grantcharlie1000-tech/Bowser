@@ -102,7 +102,10 @@ fn refuses_privileged_or_ambiguous_access_and_external_files() {
     for field in [
         r#""permissions":["tabs"]"#,
         r#""host_permissions":["<all_urls>"]"#,
-        r#""background":{"service_worker":"script.js"}"#,
+        r#""background":{"service_worker":"missing.js"}"#,
+        r#""background":{"service_worker":"../script.js"}"#,
+        r#""background":{"service_worker":"script.js","type":"eval"}"#,
+        r#""background":{"service_worker":"script.js","page":"script.js"}"#,
         r#""optional_permissions":["cookies"]"#,
         r#""permissions":["storage"],"permissions":[]"#,
     ] {
@@ -153,6 +156,35 @@ fn does_not_overwrite_damaged_storage_or_load_modified_code() {
     assert!(after.error.is_some());
     assert!(after.install(source.sample()).is_err());
     assert_eq!(fs::read(&catalog.file).unwrap(), changed);
+}
+
+#[test]
+fn background_code_must_belong_to_the_reviewed_copy() {
+    let root = Sandbox::new();
+    root.file("start.js", "const answer = 42;");
+    root.file("ready.js", "void answer;");
+    root.file("page.html", "<script src='ready.js'></script>");
+    for (version, background, valid) in [
+        (
+            2,
+            r#"{"scripts":["start.js","ready.js"],"persistent":false}"#,
+            true,
+        ),
+        (2, r#"{"page":"page.html"}"#, true),
+        (2, r#"{"scripts":["start.js"],"page":"page.html"}"#, false),
+        (2, r#"{"page":"https://example.org/page.html"}"#, false),
+        (3, r#"{"service_worker":"start.js","type":"module"}"#, true),
+        (3, r#"{"service_worker":"page.html"}"#, false),
+        (3, r#"{"scripts":["start.js"]}"#, false),
+    ] {
+        root.file("manifest.json",&format!(r#"{{"manifest_version":{version},"name":"Local","version":"1","background":{background},"action":{{}}}}"#));
+        let prepared = Package::prepare(&root.0, &root.0, false);
+        assert_eq!(prepared.is_ok(), valid, "{background}");
+        if let Ok(package) = prepared {
+            assert!(package.background.is_some());
+            assert!(package.has_button());
+        }
+    }
 }
 
 #[test]

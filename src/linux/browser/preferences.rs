@@ -325,7 +325,7 @@ impl Browser {
                 if (content || spatial.is_some())
                     && let Some(manager) = view.user_content_manager()
                 {
-                    self.shared.configure_content(&manager, w.private(id));
+                    self.shared.configure_content(&manager, view, w.private(id));
                     self.shared.configure_site(
                         &manager,
                         w.private(id),

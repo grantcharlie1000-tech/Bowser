@@ -99,6 +99,16 @@ async fn review(window: &gtk::ApplicationWindow, package: &Package, origin: Orig
             );
         }
     }
+    if let Some(background) = &package.background {
+        line(
+            "Runs local scripts in the background while Bowser is open.",
+            false,
+        );
+        match background {
+            extensions::Background::Page(path) => line(path, false),
+            extensions::Background::Scripts { paths, .. } => line(&paths.join("\n"), false),
+        }
+    }
     if package.storage {
         line(
             "Can save up to 1 MiB of its own data in this profile.",
@@ -188,7 +198,11 @@ impl Browser {
                     }
                     return;
                 }
+                let installed_id = package.id.clone();
                 let result = w.shared.extensions.catalog.borrow_mut().install(package);
+                if result.is_ok() {
+                    w.shared.extensions.start_backgrounds(Some(&installed_id));
+                }
                 match result {
                     Ok(()) => w.changed_extensions(&view, Ack::Installed),
                     Err(e) => w.send_extensions(&view, Ack::Failed, &e),
@@ -267,7 +281,11 @@ impl Browser {
                 if !review(&w.window, &package, Origin::Store(store, &id)).await || !current() {
                     return;
                 }
+                let installed_id = package.id.clone();
                 let result = w.shared.extensions.catalog.borrow_mut().install(package);
+                if result.is_ok() {
+                    w.shared.extensions.start_backgrounds(Some(&installed_id));
+                }
                 match result {
                     Ok(()) => {
                         w.changed_extensions(&view, Ack::Installed);

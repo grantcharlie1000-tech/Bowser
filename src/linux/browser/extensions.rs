@@ -10,11 +10,15 @@ use webkit6::{
     UserContentInjectedFrames as Frames, UserContentManager, UserScript,
     UserScriptInjectionTime as When, UserStyleLevel, UserStyleSheet,
 };
+mod events;
 mod install;
 mod page;
 
 pub(super) struct Runtime {
-    catalog: Rc<RefCell<Catalog>>,
+    catalog: RefCell<Catalog>,
+    backgrounds: RefCell<HashMap<String, WebView>>,
+    observers: RefCell<Vec<events::Observer>>,
+    pending: Cell<usize>,
     windows: RefCell<Vec<(String, glib::WeakRef<gtk::Window>)>>,
 }
 
@@ -30,10 +34,10 @@ fn scopes(rule: &Script) -> (Frames, Vec<&str>, Vec<&str>) {
     )
 }
 
-fn bootstrap(package: &Package) -> String {
+fn bootstrap(package: &Package, page: bool) -> String {
     let source = serde_json::to_string(&package.config).unwrap();
     format!(
-        "{}('{}',{source},{});",
+        "{}('{}',{source},{},{page});",
         include_str!("extensions/runtime.js"),
         package.id,
         package.storage
@@ -41,46 +45,20 @@ fn bootstrap(package: &Package) -> String {
 }
 
 impl Runtime {
-    pub(super) fn new(profile: &Profile) -> Self {
-        Self {
-            catalog: Rc::new(RefCell::new(Catalog::open(
-                profile.root(),
-                profile.is_guest(),
-            ))),
+    pub(super) fn new(profile: &Profile) -> Rc<Self> {
+        Rc::new(Self {
+            catalog: RefCell::new(Catalog::open(profile.root(), profile.is_guest())),
+            backgrounds: RefCell::default(),
+            observers: RefCell::default(),
+            pending: Cell::new(0),
             windows: RefCell::default(),
-        }
+        })
     }
 
-    fn bind(&self, manager: &UserContentManager, p: &Package, world: Option<&str>) {
-        if !p.storage || !manager.register_script_message_handler_with_reply(&p.id, world) {
-            return;
-        }
-        let id = p.id.clone();
-        let weak = Rc::downgrade(&self.catalog);
-        manager.connect_script_message_with_reply_received(Some(&p.id), move |_, value, reply| {
-            let (Some(state), Some(context)) = (weak.upgrade(), value.context()) else {
-                reply.return_error_message("Extension is unavailable.");
-                return true;
-            };
-            if !value.is_string() {
-                reply.return_error_message("Invalid storage request.");
-                return true;
-            }
-            match state.borrow().storage_request(&id, &value.to_str()) {
-                Ok(result) => reply.return_value(&webkit6::javascriptcore::Value::new_string(
-                    &context,
-                    Some(&result.to_string()),
-                )),
-                Err(error) => reply.return_error_message(&error),
-            }
-            true
-        });
-    }
-
-    pub(super) fn scripts(&self, manager: &UserContentManager) {
+    pub(super) fn scripts(self: &Rc<Self>, manager: &UserContentManager, view: &WebView) {
         for p in self.catalog.borrow().active() {
             let world = format!("org.bowser.extension.{}", p.id);
-            self.bind(manager, p, Some(&world));
+            self.bind(manager, view, p, Some(&world));
             for rule in &p.scripts {
                 if rule.js.is_empty() {
                     continue;
@@ -91,7 +69,7 @@ impl Runtime {
                         source, frames, when, &world, &allow, &block,
                     ))
                 };
-                add(&bootstrap(p), When::Start);
+                add(&bootstrap(p, false), When::Start);
                 let when = match rule.when {
                     Timing::Start => When::Start,
                     Timing::End | Timing::Idle => When::End,
@@ -129,13 +107,15 @@ impl Runtime {
         }
         let names = catalog
             .active()
-            .filter(|p| !private && p.popup.is_some())
+            .filter(|p| !private && p.has_button())
             .map(|p| p.manifest.name.as_str())
             .collect::<Vec<_>>();
         wire::button_json(&names)
     }
 
     fn close_pages(&self, id: &str) {
+        self.backgrounds.borrow_mut().remove(id);
+        self.observers.borrow_mut().retain(|o| o.id != id);
         self.windows.borrow_mut().retain(|(owner, weak)| {
             let Some(page) = weak.upgrade() else {
                 return false;
@@ -166,10 +146,13 @@ impl Browser {
             .catalog
             .borrow()
             .active()
-            .filter(|p| p.popup.is_some())
+            .filter(|p| p.has_button())
             .cloned()
             .collect::<Vec<_>>();
         let open = |w: &Rc<Self>, id: &str| {
+            if w.shared.extensions.click(id) {
+                return;
+            }
             if let Err(error) = w.extension_page(id, false) {
                 w.message(&error)
             }
@@ -204,7 +187,7 @@ impl Browser {
                 if !w.private(id)
                     && let Some(m) = view.user_content_manager()
                 {
-                    self.shared.configure_content(&m, false);
+                    self.shared.configure_content(&m, view, false);
                     self.shared
                         .configure_site(&m, false, &view.uri().unwrap_or_default());
                 }
@@ -254,8 +237,10 @@ impl Browser {
                 ),
             };
         let result = runtime.catalog.borrow_mut().set(&id, on);
-        if on != Some(true) {
-            runtime.close_pages(&id)
+        if on != Some(true) && !runtime.catalog.borrow().active().any(|p| p.id == id) {
+            runtime.close_pages(&id);
+        } else if result.is_ok() {
+            runtime.start_backgrounds(None);
         }
         match result {
             Ok(()) => self.changed_extensions(view, ack),

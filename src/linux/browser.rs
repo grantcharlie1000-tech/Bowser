@@ -61,7 +61,7 @@ mod update_ui;
 mod video;
 
 struct Shared {
-    extensions: extensions::Runtime,
+    extensions: Rc<extensions::Runtime>,
     pages: super::page_memory::PageContext,
     ui: Option<super::ui::Context>,
     engines: RefCell<crate::search_engines::EngineStore>,
@@ -203,6 +203,7 @@ pub fn run(root: &Path, options: LaunchOptions) -> Result<(), String> {
         productivity::flush_pending_history();
         crate::background_write::flush();
         history_retention::finish_at_exit();
+        shared.extensions.shutdown();
         shared.pages.shutdown();
     }
     if restart {
@@ -312,6 +313,7 @@ impl Shared {
             windows: RefCell::new(vec![]),
             _lock: lock,
         });
+        shared.extensions.start_backgrounds(None);
         shared.connect_downloads();
         shared.schedule_updates();
         shared.watch_theme();
@@ -1266,7 +1268,6 @@ impl Browser {
             self.shared.network.clone()
         };
         let content = webkit6::UserContentManager::new();
-        self.shared.configure_content(&content, private);
         self.shared.configure_site(&content, private, &url);
         let view = WebView::builder()
             .web_context(&self.shared.pages.web)
@@ -1275,6 +1276,7 @@ impl Browser {
             .hexpand(true)
             .vexpand(true)
             .build();
+        self.shared.configure_content(&content, &view, private);
         self.apply_page_preferences(id, &view);
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_enable_developer_extras(true);
@@ -1750,7 +1752,12 @@ impl Browser {
 }
 
 impl Shared {
-    fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
+    fn configure_content(
+        &self,
+        content: &webkit6::UserContentManager,
+        view: &WebView,
+        private: bool,
+    ) {
         content.remove_all_scripts();
         crate::blocker::webkit::scripts::install(
             content,
@@ -1760,7 +1767,7 @@ impl Shared {
         );
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
         if !private && !self.profile.is_guest() {
-            self.extensions.scripts(content);
+            self.extensions.scripts(content, view);
             context::track_fields(content);
         }
         if !private

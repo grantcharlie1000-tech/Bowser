@@ -1,4 +1,4 @@
-//! A local-only popup or options page gets its own context and network session.
+//! Each popup, options page or background page gets its own context and network session.
 //! There is no Bowser UI scheme, privileged bridge, or website storage here.
 use super::*;
 use webkit6::{NavigationPolicyDecision, PolicyDecisionType, URISchemeResponse, WebContext, soup};
@@ -6,7 +6,9 @@ use webkit6::{NavigationPolicyDecision, PolicyDecisionType, URISchemeResponse, W
 const SCHEME: &str = "bowser-extension";
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-fn context(package: Arc<Package>, base: String) -> WebContext {
+pub(super) const GENERATED: &str = "@background.html";
+
+fn context(package: Arc<Package>, base: String, html: Option<String>) -> WebContext {
     let web = WebContext::new();
     if let Some(security) = web.security_manager() {
         security.register_uri_scheme_as_secure(SCHEME);
@@ -18,14 +20,23 @@ fn context(package: Arc<Package>, base: String) -> WebContext {
         let asset = uri
             .as_deref()
             .and_then(|u| u.strip_prefix(&base))
-            .and_then(|name| Some((extensions::asset_type(name)?, package.files.get(name)?)));
+            .and_then(|name| {
+                if name == GENERATED {
+                    Some(("text/html", html.as_ref()?.as_bytes()))
+                } else {
+                    Some((
+                        extensions::asset_type(name)?,
+                        package.files.get(name)?.as_slice(),
+                    ))
+                }
+            });
         let Some((mime, bytes)) = asset else {
             return request.finish_error(&mut glib::Error::new(
                 gio::IOErrorEnum::NotFound,
                 "Unknown extension resource",
             ));
         };
-        let input = gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes.as_slice()));
+        let input = gio::MemoryInputStream::from_bytes(&glib::Bytes::from(bytes));
         let response = URISchemeResponse::new(&input, bytes.len() as i64);
         response.set_content_type(mime);
         let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
@@ -55,51 +66,7 @@ impl Browser {
         let path = if options { &p.options } else { &p.popup }
             .as_deref()
             .ok_or("This extension has no such page.")?;
-        let base = format!("{SCHEME}://{id}/");
-        let url = format!("{base}{path}");
-        let manager = UserContentManager::new();
-        runtime.bind(&manager, &p, None);
-        manager.add_script(&UserScript::new(
-            &bootstrap(&p),
-            Frames::TopFrame,
-            When::Start,
-            &[],
-            &[],
-        ));
-        let view = WebView::builder()
-            .web_context(&context(p.clone(), base))
-            .network_session(&NetworkSession::new_ephemeral())
-            .user_content_manager(&manager)
-            .build();
-        if let Some(prefs) = WebViewExt::settings(&view) {
-            prefs.set_allow_file_access_from_file_urls(false);
-            prefs.set_allow_universal_access_from_file_urls(false);
-            prefs.set_enable_webgl(false);
-            prefs.set_enable_media(false);
-            prefs.set_enable_html5_local_storage(false);
-        }
-        view.connect_permission_request(|_, request| {
-            request.deny();
-            true
-        });
-        let uri = url.clone();
-        view.connect_decide_policy(move |_, decision, kind| {
-            if kind == PolicyDecisionType::Response {
-                return false;
-            }
-            if kind == PolicyDecisionType::NavigationAction
-                && decision
-                    .downcast_ref::<NavigationPolicyDecision>()
-                    .and_then(|nav| nav.navigation_action())
-                    .and_then(|mut a| a.request())
-                    .and_then(|r| r.uri())
-                    .is_some_and(|s| s.split('#').next() == Some(&uri))
-            {
-                return false;
-            }
-            decision.ignore();
-            true
-        });
+        let (view, url) = runtime.local_view(&p, path, None);
         let name = if options { "Options" } else { "Extension" };
         let win = gtk::Window::builder()
             .transient_for(&self.window)
@@ -135,5 +102,64 @@ impl Browser {
         view.load_uri(&url);
         win.present();
         Ok(())
+    }
+}
+
+impl Runtime {
+    pub(super) fn local_view(
+        self: &Rc<Self>,
+        p: &Arc<Package>,
+        path: &str,
+        html: Option<String>,
+    ) -> (WebView, String) {
+        let id = &p.id;
+        let base = format!("{SCHEME}://{id}/");
+        let url = format!("{base}{path}");
+        let manager = UserContentManager::new();
+        let network = NetworkSession::new_ephemeral();
+        network.connect_download_started(|_, d| d.cancel());
+        manager.add_script(&UserScript::new(
+            &bootstrap(p, true),
+            Frames::TopFrame,
+            When::Start,
+            &[],
+            &[],
+        ));
+        let view = WebView::builder()
+            .web_context(&context(p.clone(), base, html))
+            .network_session(&network)
+            .user_content_manager(&manager)
+            .build();
+        self.bind(&manager, &view, p, None);
+        if let Some(prefs) = WebViewExt::settings(&view) {
+            prefs.set_allow_file_access_from_file_urls(false);
+            prefs.set_allow_universal_access_from_file_urls(false);
+            prefs.set_enable_webgl(false);
+            prefs.set_enable_media(false);
+            prefs.set_enable_html5_local_storage(false);
+        }
+        view.connect_permission_request(|_, request| {
+            request.deny();
+            true
+        });
+        let uri = url.clone();
+        view.connect_decide_policy(move |_, decision, kind| {
+            if kind == PolicyDecisionType::Response {
+                return false;
+            }
+            if kind == PolicyDecisionType::NavigationAction
+                && decision
+                    .downcast_ref::<NavigationPolicyDecision>()
+                    .and_then(|nav| nav.navigation_action())
+                    .and_then(|mut a| a.request())
+                    .and_then(|r| r.uri())
+                    .is_some_and(|s| s.split('#').next() == Some(&uri))
+            {
+                return false;
+            }
+            decision.ignore();
+            true
+        });
+        (view, url)
     }
 }
