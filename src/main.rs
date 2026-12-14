@@ -294,6 +294,10 @@ fn show_error(message: &str) {
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     if let Some(arg) = std::env::args_os().nth(1) {
+        if arg == "--build-version" {
+            println!("{}-{}", env!("CARGO_PKG_VERSION"), include_str!("../packaging/linux/revision").trim());
+            return ExitCode::SUCCESS;
+        }
         if arg == "--version" || arg == "-V" {
             println!("Bowser {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -301,6 +305,7 @@ fn main() -> ExitCode {
         if arg == "--help" || arg == "-h" {
             println!("Bowser {}\n\
                 Usage: bowser [--data-dir /path] [--profile NAME | --guest] [--dev] [--new-window] [--open-url URL ...] [URL or file]\n\
+                bowser --version | --build-version\n\
                 bowser --agent --data-dir /path [--agent-port PORT]\n\
                 bowser --agent-call OP [--session NAME] [--agent-port PORT] [options]\n\
                 bowser --benchmark-log FILE [--benchmark-url FILE_URL] [--benchmark-user-data-dir DIR]\n\

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a Debian package, an updater executable and its release pin. Publishes nothing."""
+"""Make the Linux desktop, installer and updater files. Publishes nothing."""
 
 import argparse
 import hashlib
@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "grantcharlie1000-tech/Bowser"
@@ -33,19 +35,25 @@ def main():
     if not re.fullmatch(r"Bowser [0-9]+\.[0-9]+\.[0-9]+", release):
         parser.error("unexpected Bowser version")
     version = release.split()[1]
+    cargo = tomllib.loads((ROOT / "Cargo.toml").read_text())
+    if version != cargo["package"]["version"]:
+        parser.error("rebuild Bowser with the version in Cargo.toml")
     revision = int((ROOT / "packaging/linux/revision").read_text())
     if not 0 < revision < 2**32:
         parser.error("invalid Linux package revision")
+    build = f"{version}-{revision}"
+    if subprocess.check_output([binary, "--build-version"], text=True, timeout=10).strip() != build:
+        parser.error("rebuild Bowser after changing the Linux package revision")
     os.umask(0o022)
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
-    build = f"{version}-{revision}"
     executable = out / f"bowser-linux-{arch}"
     executable.write_bytes(data)
     executable.chmod(0o755)
     pin = dict(repository=REPOSITORY, platform=f"linux-{arch}", version=version,
                revision=revision, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-    (out / f"linux-{arch}.json").write_text(json.dumps(pin, indent=2) + "\n")
+    record = out / f"linux-{arch}.json"
+    record.write_text(json.dumps(pin, indent=2) + "\n")
     package = out / f"bowser_{build}_{deb_arch}.deb"
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "root"
@@ -70,8 +78,26 @@ Description: Bowser experimental web browser
  Native Linux build with GTK 4, WebKitGTK and the Bowser local agent.
 """)
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", stage, package], check=True)
-    digest = hashlib.sha256(package.read_bytes()).hexdigest()
-    package.with_suffix(".deb.sha256").write_text(f"{digest}  {package.name}\n")
+    # The archive also works without a Debian package manager. Keep the
+    # installer's relative paths so the same script works after extraction.
+    folder = f"bowser-{build}-linux-{arch}"
+    archive = out / f"{folder}.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        def metadata(info):
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            info.mode = 0o755 if info.name.endswith("/bowser") else 0o644
+            return info
+
+        bundle.add(executable, f"{folder}/bowser", filter=metadata)
+        for path in ["tools/install-linux.py", "packaging/linux/bowser.desktop", "icons/bowser.png", "docs/linux.md"]:
+            bundle.add(ROOT / path, f"{folder}/{path}", filter=metadata)
+    sums = []
+    for path in (package, archive, executable, record):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        sums.append(f"{digest}  {path.name}\n")
+    package.with_suffix(".deb.sha256").write_text(sums[0])
+    (out / f"SHA256SUMS-linux-{arch}").write_text("".join(sums))
     print(f"Prepared {out} for linux-v{build}")
 
 
