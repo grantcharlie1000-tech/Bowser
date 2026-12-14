@@ -18,6 +18,8 @@ const MENU: &[(&str, &str, &str)] = &[
     ("Saved sessions", "sessions", ""),
     ("Bookmarks", "bookmarks", "Ctrl+B"),
     ("History", "history", "Ctrl+H"),
+    ("History panel", "side-history", ""),
+    ("Customize panels", "customize", ""),
     ("Downloads", "downloads", "Ctrl+J"),
     ("Notes", "notes", "Ctrl+Shift+N"),
     ("Find in page", "find", "Ctrl+F"),

@@ -123,6 +123,10 @@ impl Browser {
                     }
                 }
             }
+            Command::TabSelection { ids } if kind == ChromeView::Tabs => {
+                let selected = ids.into_iter().filter_map(tab).collect::<Vec<_>>();
+                self.selected.replace(selected);
+            }
             Command::TabMove { id, before } => {
                 if let Some(moved) = tab(id)
                     && let Some(i) = host::drop_index(&visible, moved, before)

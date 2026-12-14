@@ -137,15 +137,7 @@ impl Browser {
             .network
             .website_data_manager()
             .ok_or("Cannot reach website data.")?;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let age = glib::TimeSpan::from_seconds(range.seconds().unwrap_or_default() as i64);
-        manager.clear(types, age, gio::Cancellable::NONE, move |result| {
-            let _ = sender.send(result);
-        });
-        gio::spawn_blocking(move || receiver.recv())
-            .await
-            .map_err(|_| "Could not clear website data.")?
-            .map_err(|_| "Browser closed.")?
-            .map_err(|e| e.to_string())
+        engine::clear(&manager, types, age).await
     }
 }

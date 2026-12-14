@@ -33,8 +33,10 @@ mod autofill;
 mod commands;
 mod controls;
 mod dialogs;
+mod dock;
 mod downloads;
 mod ocr;
+mod organizers;
 mod pages;
 mod panels;
 mod popup;
@@ -51,6 +53,7 @@ struct Shared {
     settings: RefCell<Settings>,
     sites: RefCell<SitePrefsStore>,
     network: NetworkSession,
+    app_sessions: RefCell<HashMap<u32, NetworkSession>>,
     downloads: gtk::StringList,
     download_log: RefCell<crate::downloads::DownloadManager>,
     history_generation: Cell<u64>,
@@ -268,6 +271,7 @@ impl Shared {
             profile,
             settings: RefCell::new(settings),
             network,
+            app_sessions: RefCell::default(),
             downloads: gtk::StringList::new(&[]),
             recent: RefCell::default(),
             history_generation: Cell::new(0),
@@ -355,6 +359,9 @@ struct Browser {
     overlay: gtk::Overlay,
     popup: RefCell<Option<gtk::Overlay>>,
     pages: pages::Pages,
+    dock: dock::Dock,
+    page_area: gtk::Box,
+    viewport: gtk::Box,
     icons: RefCell<HashMap<TabId, Vec<u8>>>,
     blocks: RefCell<HashMap<TabId, u64>>,
     header: gtk::Box,
@@ -382,6 +389,7 @@ struct Browser {
     primary: Cell<bool>,
     dirty: Cell<bool>,
     prompt_open: Cell<bool>,
+    selected: RefCell<Vec<TabId>>,
     pending_post: RefCell<Option<String>>,
 }
 
@@ -438,7 +446,11 @@ impl Browser {
             .vexpand(true)
             .build();
         let body = gtk::Box::new(Vertical, 0);
-        body.append(&split);
+        let page_area = gtk::Box::new(Vertical, 0);
+        let viewport = gtk::Box::new(Horizontal, 0);
+        viewport.append(&split);
+        page_area.append(&viewport);
+        body.append(&page_area);
         let status = gtk::Label::builder().visible(false).wrap(true).build();
         status.add_css_class("message");
         let find = gtk::SearchEntry::builder()
@@ -474,6 +486,9 @@ impl Browser {
             overlay,
             popup: RefCell::default(),
             pages: pages::Pages::default(),
+            dock: Default::default(),
+            page_area,
+            viewport,
             blocks: RefCell::default(),
             icons: RefCell::default(),
             header,
@@ -499,6 +514,7 @@ impl Browser {
             primary: Cell::new(primary),
             dirty: Cell::new(false),
             prompt_open: Cell::default(),
+            selected: RefCell::default(),
             pending_post: RefCell::default(),
         });
         this.connect();
@@ -674,7 +690,7 @@ impl Browser {
             settings::TabLayout::VerticalRight | settings::TabLayout::TabsBottom
         ) {
             self.body
-                .reorder_child_after(&self.tab_host, Some(&self.split));
+                .reorder_child_after(&self.tab_host, Some(&self.page_area));
         } else {
             self.body
                 .reorder_child_after(&self.tab_host, None::<&gtk::Widget>);
@@ -811,6 +827,7 @@ impl Browser {
     }
 
     fn switch(self: &Rc<Self>) {
+        self.selected.borrow_mut().clear();
         self.message("");
         if self.private(self.active()) {
             self.address.set_completion(None::<&gtk::EntryCompletion>)
@@ -1490,6 +1507,10 @@ impl Browser {
                     self.message("Only websites can be bookmarked.")
                 }
             }
+            "bookmarks" | "side-history" | "customize" if self.shared.ui.is_some() => {
+                self.dock_panel(key)
+            }
+            "notes" | "sessions" if self.shared.ui.is_some() => self.organizer(key == "notes"),
             "bookmarks" | "notes" | "workspaces" | "sessions" => self.library(key),
             "address" => self.focus_address(),
             "home" => {
@@ -1583,6 +1604,9 @@ impl Browser {
         let alt = mods.contains(gdk::ModifierType::ALT_MASK);
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         let key = key.to_lower();
+        if key == K::Escape && self.popup.borrow().is_none() && self.close_focused_panel() {
+            return Propagation::Stop;
+        }
         if key == K::Escape && self.popup.borrow().is_some() {
             self.close_popup();
             return Propagation::Stop;

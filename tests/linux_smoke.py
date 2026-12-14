@@ -14,6 +14,7 @@ import threading
 import time
 
 BROWSER = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/bowser").resolve()
+NATIVE = os.environ.get("BOWSER_UI") in {"gdi", "native"}
 FIXTURES = Path(__file__).parent / "fixtures" / "agent"
 
 
@@ -194,6 +195,46 @@ def key(*keys):
     xdo("key", "--delay", "70", *keys)
 
 
+def accessible(name, role=None, visible=True):
+    # Query WebKitGTK's actual accessibility tree. The same check covers the actions'
+    # accessible names, the HTML handoff and a variety of system fonts and themes.
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+    Atspi.init()
+    desktop = Atspi.get_desktop(0)
+
+    def find(node, depth=0):
+        if not node or depth > 30:
+            return
+        try:
+            if node.get_name() == name and (not role or node.get_role_name() == role):
+                rect = node.get_extents(Atspi.CoordType.SCREEN)
+                if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
+                    return rect.x + rect.width // 2, rect.y + rect.height // 2
+            for i in range(node.get_child_count()):
+                pos = find(node.get_child_at_index(i), depth + 1)
+                if pos:
+                    return pos
+        except GLib.Error:
+            # Documents can go away during a search, on a page transition or at startup.
+            return
+
+    def current():
+        while GLib.MainContext.default().iteration(False):
+            pass
+        return find(desktop)
+
+    return until(current, name)
+
+
+def press_control(name, role=None):
+    x, y = accessible(name, role)
+    xdo("mousemove", str(x), str(y), "click", "1")
+    # Let WebKit commit keyboard focus after the pointer release.
+    time.sleep(0.3)
+
+
 def visit(url):
     key("ctrl+l")
     xdo("type", "--delay", "3", "--", url)
@@ -251,11 +292,16 @@ def settings_test(root, base):
         wid = window(proc, "Width ")
         width = int(xdo("getwindowname", wid).split()[1])
         key("ctrl+t")
-        visit("bowser://settings/pagetools")
+        visit("bowser://settings/pagetools" if NATIVE else "bowser://settings/appearance")
         window(proc, "Settings")
-        key("ctrl+a", "0", "Return")
-        assert "default_zoom=0" not in settings.read_text()
-        key("ctrl+a", "1", "5", "0", "Return")
+        if NATIVE:
+            key("ctrl+a", "0", "Return")
+            assert "default_zoom=0" not in settings.read_text()
+        else:
+            press_control("Search settings")
+            xdo("type", "--delay", "90", "zoom")
+            press_control("Default zoom")
+        key("ctrl+a", "1", "5", "0", "Return", "Tab")
         until(lambda: "default_zoom=150" in settings.read_text(), "saved default zoom")
         key("ctrl+w")
         window(proc, "Width ")
@@ -280,7 +326,13 @@ def desktop_test(root, base):
     (data / "filters.txt").write_text("/bowser-blocked.js\n")
     with start("--data-dir", data, base + "/page.html") as proc:
         window(proc, "Agent fixture")
-        key("ctrl+d", "ctrl+t")
+        key("ctrl+d")
+        if not NATIVE:
+            window(proc, "Bookmark")
+            accessible("Done")
+            key("Escape")
+            window(proc, "Agent fixture")
+        key("ctrl+t")
         visit(base + "/other.html")
         window(proc, "Agent other")
         key("ctrl+shift+backslash", "ctrl+1")
@@ -303,7 +355,10 @@ def desktop_test(root, base):
         for enabled, title in (("false", "Loaded script"), ("true", "Blocked script")):
             visit("bowser://settings/privacy")
             window(proc, "Settings")
-            key("space")
+            if NATIVE:
+                key("space")
+            else:
+                press_control("Ads" if enabled == "true" else "None", "radio button")
             until(lambda: f"blocker_enabled={enabled}" in (data / "settings.txt").read_text(), "blocking setting")
             visit(base + "/filter")
             window(proc, title)

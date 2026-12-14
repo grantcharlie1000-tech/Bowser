@@ -82,3 +82,20 @@ pub fn tracking(session: &NetworkSession, level: crate::settings::TrackingLevel)
         });
     }
 }
+
+pub async fn clear(
+    manager: &webkit6::WebsiteDataManager,
+    types: webkit6::WebsiteDataTypes,
+    age: webkit6::glib::TimeSpan,
+) -> Result<(), String> {
+    use webkit6::gio;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    manager.clear(types, age, gio::Cancellable::NONE, move |result| {
+        let _ = sender.send(result);
+    });
+    gio::spawn_blocking(move || receiver.recv())
+        .await
+        .map_err(|_| "Could not clear website data.")?
+        .map_err(|_| "Browser closed.")?
+        .map_err(|e| e.to_string())
+}

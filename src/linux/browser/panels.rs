@@ -374,6 +374,34 @@ impl Browser {
                     }
                 ));
                 box_.append(&entry);
+                if self.shared.ui.is_some() && !self.shared.profile.is_guest() {
+                    for app in self.pinned_apps() {
+                        let open = self.callback(move |w| w.open_app(app.id));
+                        box_.append(&choice(
+                            &app.name,
+                            glib::clone!(
+                                #[weak]
+                                dialog,
+                                move || {
+                                    dialog.close();
+                                    open();
+                                }
+                            ),
+                        ));
+                    }
+                    let settings = self.callback(|w| w.dock_panel("customize"));
+                    box_.append(&choice(
+                        "Customize workspaces and web apps",
+                        glib::clone!(
+                            #[weak]
+                            dialog,
+                            move || {
+                                dialog.close();
+                                settings()
+                            }
+                        ),
+                    ));
+                }
             }
             "sessions" => {
                 box_.append(&title("Saved sessions"));

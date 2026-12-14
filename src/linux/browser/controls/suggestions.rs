@@ -336,6 +336,9 @@ impl Browser {
         let Some(c) = self.controls.get() else { return };
         let settings = self.shared.settings.borrow();
         let a = &settings.address;
+        if engine.is_none() && !c.editing.get() {
+            return;
+        }
         if !force {
             let completed = omnibox::inline_completion(
                 &self.shared.recent.borrow(),

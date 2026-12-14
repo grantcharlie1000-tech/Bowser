@@ -165,6 +165,7 @@ impl Browser {
         }
         for w in self.shared.windows.borrow().iter() {
             w.pages.start.take();
+            w.panel_layout();
             w.refresh_controls();
             if let Some(view) = w.stack.visible_child().and_downcast::<WebView>()
                 && view

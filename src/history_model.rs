@@ -35,7 +35,6 @@ impl Range {
     #[cfg(windows)]
     pub(crate) const ALL: [Range; 3] = [Range::LastHour, Range::Today, Range::All];
 
-    #[cfg(windows)]
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::LastHour => "Last hour",

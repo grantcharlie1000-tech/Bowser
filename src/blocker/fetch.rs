@@ -207,7 +207,7 @@ pub(crate) fn bound_timeouts(handle: *mut c_void, deadline: Deadline, usual: [i3
 /// (with the name sent in a `Host` header), so a name that changes its answer before WinHTTP looks it up
 /// again cannot send the request elsewhere. An `https` hop keeps the name, which the certificate check
 /// needs; WinHTTP's own lookup there is watched by [`peer_watch`]. IPv4 is preferred; IPv6 is bracketed.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows,test))]
 pub(crate) fn connect_target(url: &Url, vetted: &[IpAddr]) -> Option<String> {
     let host = url.host_str()?;
     if url.scheme() != "http" {

@@ -638,15 +638,7 @@ fn notes_snapshot() -> Option<String> {
     let profile = profile::active().ok()?;
     let book = notes_panel::html_book(&profile);
     let tasks = notes_panel::html_tasks(&profile);
-    protocol::snap_json("notes", |out| {
-        out.string("sort", book.sort.key());
-        out.array("folders", |items| for folder in &book.folders { items.object(|item| { item.uint("id", folder.id); item.string("name", &folder.name); }); });
-        out.array("notes", |items| for note in book.ordered(book.sort) {
-            let meta = book.meta_of(note.id);
-            items.object(|item| { item.uint("id", note.id); item.string("title", &note.title); item.string("body", &note.body); item.string("addr", &meta.addr); item.uint("created", meta.created); item.uint("folder", meta.folder); });
-        });
-        out.array("tasks", |items| for task in &tasks { items.object(|item| { item.uint("id", task.id); item.string("text", &task.text); item.bool("complete", task.complete); }); });
-    })
+    panels::notes::snapshot(&book,&tasks)
 }
 
 fn handle_notes(runtime: &Rc<RefCell<Runtime>>, f: PanelFields) {
@@ -661,43 +653,12 @@ fn handle_notes(runtime: &Rc<RefCell<Runtime>>, f: PanelFields) {
         Ok(_) => notes_panel::save_html_tasks(&profile, tasks),
         Err(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
     };
-    let text_len_ok = |max: usize| f.text.as_ref().is_some_and(|s| s.chars().count() <= max);
-    let only = |id: bool, parent_f: bool, n: bool, on: bool, text: bool| (f.id.is_some() == id) && (f.parent.is_some() == parent_f) && (f.n.is_some() == n) && (f.on.is_some() == on) && (f.text.is_some() == text) && f.before.is_none() && f.url.is_none();
+    use panels::notes::{self,Edit};
     let now = || { let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default(); (since.as_secs(), since.as_micros() as u64) };
-    let book_result = |book: &crate::notes_book::Book, refused: Result<(), crate::notes_book::Refused>| -> std::io::Result<()> {
-        match refused { Ok(()) => notes_panel::save_html_book(&profile, book), Err(why) => { show_error_message(&why.to_string()); Ok(()) } }
-    };
-    let id = f.id.unwrap_or_default();
-    let result = match f.a.as_str() {
-        "add-note" if empty_fields(&f, false) => { let (secs, micros) = now(); let added = book.add("New note", "", "", 0, secs, micros).map(|_| ()); book_result(&book, added) }
-        "save-title" if only(true, false, false, false, true) && text_len_ok(2048) => {
-            let Some(note) = book.notes.iter_mut().find(|item| item.id == id) else { return; };
-            // One line: a newline in a title would start a new heading in exported Markdown.
-            let title = crate::notes_book::plain_line(f.text.as_deref().unwrap_or_default(), crate::notes_book::MAX_TITLE_CHARS);
-            let title = if title.is_empty() { "Untitled note".to_owned() } else { title };
-            note.title = title; notes_panel::save_html_book(&profile, &book)
-        }
-        "save-body" if only(true, false, false, false, true) && text_len_ok(crate::notes_book::MAX_BODY_CHARS) => {
-            let Some(note) = book.notes.iter_mut().find(|item| item.id == id) else { return; }; note.body = f.text.unwrap_or_default(); notes_panel::save_html_book(&profile, &book)
-        }
-        "delete-note" if id_only(&f) => { book.delete_note(id); notes_panel::save_html_book(&profile, &book) }
-        // Sort order (manual, title, address, content, date), kept with the notes.
-        "sort" if only(false, false, false, false, true) => {
-            let Some(sort) = f.text.as_deref().and_then(crate::notes_book::Sort::parse) else { return; };
-            book.sort = sort; notes_panel::save_html_book(&profile, &book)
-        }
-        // Manual order: the note `id` goes before the note `n` (the end when there is none).
-        "move-note" if f.id.is_some() && f.parent.is_none() && f.on.is_none() && f.text.is_none() && f.url.is_none() && f.n.is_none() => { let before = f.before; let moved = book.move_note(id, before); book_result(&book, moved)
-        }
-        // The folder of a note: `parent` is the folder's id, 0 for none.
-        "note-folder" if only(true, true, false, false, false) => { let moved = book.set_folder(id, f.parent.unwrap_or_default()); book_result(&book, moved) }
-        "folder-add" if only(false, false, false, false, true) && text_len_ok(120) => { let (_, micros) = now(); let added = book.add_folder(f.text.as_deref().unwrap_or_default(), micros).map(|_| ()); book_result(&book, added) }
-        "folder-rename" if only(true, false, false, false, true) && text_len_ok(120) => { let renamed = book.rename_folder(id, f.text.as_deref().unwrap_or_default()); book_result(&book, renamed) }
-        "folder-delete" if id_only(&f) => { let removed = book.delete_folder(id); book_result(&book, removed) }
-        // Export: `text` is "md" or "txt"; `n` is 0 for every note, 1 for the folder `id`, 2 for the note `id`.
-        "export" if f.parent.is_none() && f.on.is_none() && f.before.is_none() && f.url.is_none() && matches!(f.text.as_deref(), Some("md" | "txt")) && matches!(f.n, Some(0..=2)) => {
-            let kind = if f.text.as_deref() == Some("txt") { crate::notes_book::FileKind::Text } else { crate::notes_book::FileKind::Markdown };
-            let scope = match f.n { Some(1) => crate::notes_book::Scope::Folder(id), Some(2) => crate::notes_book::Scope::One(id), _ => crate::notes_book::Scope::All };
+    let result = match notes::edit(&mut book, &mut tasks, f, now()) {
+        Ok(Edit::Book) => notes_panel::save_html_book(&profile, &book),
+        Ok(Edit::Tasks) => save_tasks(&tasks),
+        Ok(Edit::Export(scope,kind)) => {
             let name = format!("Notes.{}", kind.extension());
             let dir = crate::capture::default_dir().and_then(|d| d.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
             if let Some(mut path) = crate::download_shell::save_dialog(parent, &dir, &name) {
@@ -713,7 +674,7 @@ fn handle_notes(runtime: &Rc<RefCell<Runtime>>, f: PanelFields) {
             }
             return;
         }
-        "import" if empty_fields(&f, false) => {
+        Ok(Edit::Import) => {
             let Some(path) = crate::download_shell::open_notes_dialog(parent) else { return; };
             let Some(kind) = crate::notes_book::FileKind::of_path(&path) else { show_error_message("Choose a .md or .txt file."); return; };
             let Some(text) = read_import(&path, crate::notes_book::MAX_IMPORT_BYTES) else { show_error_message("That file could not be read as text, or it is larger than 256 KB."); return; };
@@ -723,15 +684,8 @@ fn handle_notes(runtime: &Rc<RefCell<Runtime>>, f: PanelFields) {
             if left_out > 0 { show_error_message(&format!("Imported {added} notes. {left_out} did not fit: there is room for 100 notes.")); }
             notes_panel::save_html_book(&profile, &book)
         }
-        "add-task" if empty_fields(&f, false) => { let id = next_id(tasks.iter().map(|task| task.id)); tasks.push(crate::productivity::Task { id, complete: false, text: "New task".into() }); save_tasks(&tasks) }
-        "save-task" if f.parent.is_none() && f.before.is_none() && f.n.is_none() && f.on.is_none() && f.url.is_none() && f.id.is_some() && f.text.as_ref().is_some_and(|s| s.chars().count() <= 2048) => {
-            let Some(task) = tasks.iter_mut().find(|item| item.id == f.id.unwrap_or_default()) else { return; }; task.text = f.text.unwrap_or_default(); save_tasks(&tasks)
-        }
-        "delete-task" if id_only(&f) => { tasks.retain(|item| item.id != f.id.unwrap_or_default()); save_tasks(&tasks) }
-        "toggle-task" if f.parent.is_none() && f.before.is_none() && f.n.is_none() && f.text.is_none() && f.url.is_none() && f.id.is_some() && f.on.is_some() => {
-            let Some(task) = tasks.iter_mut().find(|item| item.id == f.id.unwrap_or_default()) else { return; }; task.complete = f.on.unwrap_or(false); save_tasks(&tasks)
-        }
-        _ => return,
+        Ok(Edit::Ignore) => return,
+        Err(error) => { show_error_message(&error); Ok(()) }
     };
     if let Err(error) = result { show_error_message(&format!("Notes could not be saved: {error}")); }
     send_current(runtime);
@@ -758,8 +712,6 @@ fn read_import(path: &std::path::Path, max: u64) -> Option<String> {
 }
 
 fn empty_fields(f: &PanelFields, allow_text: bool) -> bool { f.id.is_none() && f.parent.is_none() && f.before.is_none() && f.n.is_none() && f.on.is_none() && f.url.is_none() && (allow_text || f.text.is_none()) }
-fn id_only(f: &PanelFields) -> bool { f.id.is_some() && f.parent.is_none() && f.before.is_none() && f.n.is_none() && f.on.is_none() && f.text.is_none() && f.url.is_none() }
-fn next_id(existing: impl Iterator<Item = u64>) -> u64 { existing.max().unwrap_or(0).saturating_add(1).max(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64) }
 
 #[cfg(test)]
 mod tests {

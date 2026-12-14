@@ -12,6 +12,7 @@ impl Browser {
         }
         for w in self.shared.windows.borrow().iter() {
             w.pages.start.take();
+            w.redraw_bookmarks("");
             w.refresh_controls()
         }
     }

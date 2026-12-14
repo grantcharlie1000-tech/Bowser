@@ -1,4 +1,5 @@
 pub mod history;
+pub(crate) mod notes;
 pub mod bookmarks;
 pub mod customize;
 pub mod privacy;

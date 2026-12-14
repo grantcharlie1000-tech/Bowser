@@ -14,7 +14,7 @@ mod history;
 mod preferences;
 mod start;
 
-fn now() -> crate::downloads::Time {
+pub(super) fn now() -> crate::downloads::Time {
     let offset_secs = glib::DateTime::now_local()
         .map(|d| d.utc_offset().as_seconds())
         .unwrap_or(0);
