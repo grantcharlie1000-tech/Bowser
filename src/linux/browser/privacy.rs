@@ -36,8 +36,13 @@ impl Shared {
             .and_then(|u| u.host_str().map(str::to_owned))
             .unwrap_or_default();
         let b = self.blocker.borrow();
+        let s = self.settings.borrow();
+        let filters = self.filters.borrow();
         manager.remove_all_filters();
-        if let Some(filter) = self.filters.borrow().get(b.level_for(&host, private)) {
+        if private || s.tracking_prevention == settings::TrackingLevel::Strict {
+            manager.add_filter(&filters.strict_cookies);
+        }
+        if let Some(filter) = filters.get(b.level_for(&host, private)) {
             manager.add_filter(filter);
         }
         manager.remove_all_style_sheets();
@@ -59,7 +64,6 @@ impl Shared {
         {
             add(&css)
         }
-        let s = self.settings.borrow();
         match s.website_appearance {
             settings::WebsiteAppearance::Light => {
                 add(":root { color-scheme: only light !important; }")
@@ -77,6 +81,7 @@ impl Shared {
 
     fn refresh_protection(&self) {
         for w in self.windows.borrow().iter() {
+            w.refresh_app_protection();
             for (&id, v) in w.views.borrow().iter() {
                 if let Some(m) = v.user_content_manager() {
                     self.configure_content(&m, v, w.private(id));

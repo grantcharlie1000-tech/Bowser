@@ -237,7 +237,10 @@ impl Browser {
         if blocker {
             self.shared.blocker.borrow_mut().apply_settings(&s);
         }
-        let content = blocker || old.spoiler != s.spoiler;
+        let protection = blocker
+            || old.tracking_prevention != s.tracking_prevention
+            || old.block_youtube_video_ads != s.block_youtube_video_ads;
+        let content = protection || old.spoiler != s.spoiler;
         let tile_look =
             old.tabs.tile_tight != s.tabs.tile_tight || old.tabs.tile_titles != s.tabs.tile_titles;
         let layout = old.tab_layout != s.tab_layout
@@ -262,9 +265,6 @@ impl Browser {
         crate::spoiler_feed::set_enabled(s.spoiler.enabled && s.spoiler.feed);
         let theme_changed =
             s.themes != old.themes || s.theme != old.theme || s.theme_accent != old.theme_accent;
-        if s.tracking_prevention != old.tracking_prevention {
-            engine::tracking(&self.shared.network, s.tracking_prevention);
-        }
         self.shared.settings.replace(s);
         if theme_changed {
             self.shared.apply_theme();
@@ -276,6 +276,9 @@ impl Browser {
             });
         }
         for w in self.shared.windows.borrow().iter() {
+            if protection {
+                w.refresh_app_protection();
+            }
             if scope {
                 w.tab_zoom.borrow_mut().clear();
             }

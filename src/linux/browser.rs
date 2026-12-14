@@ -270,7 +270,14 @@ impl Shared {
             crate::backup::apply_pending_restore(profile.root(), crate::backup::store::now_secs())
                 .map_err(|e| format!("Cannot restore the backup: {e}"))?;
         }
-        let settings = Settings::load(&profile.settings_file());
+        let mut settings = Settings::load(&profile.settings_file());
+        if let Some(level) = options.benchmark_tracking_prevention {
+            use crate::performance::TrackingPreventionLevel;
+            settings.tracking_prevention = match level {
+                TrackingPreventionLevel::Balanced => settings::TrackingLevel::Balanced,
+                TrackingPreventionLevel::Strict => settings::TrackingLevel::Strict,
+            };
+        }
         history_retention::set_current(settings.history_retention);
         history_retention::start_session();
         if !profile.is_guest() {
@@ -283,15 +290,6 @@ impl Shared {
         );
         let storage = options.user_data_dir.as_deref().unwrap_or(profile.root());
         let network = engine::session((!profile.is_guest()).then_some(storage))?;
-        use crate::performance::TrackingPreventionLevel;
-        engine::tracking(
-            &network,
-            match options.benchmark_tracking_prevention {
-                Some(TrackingPreventionLevel::Balanced) => settings::TrackingLevel::Balanced,
-                Some(TrackingPreventionLevel::Strict) => settings::TrackingLevel::Strict,
-                None => settings.tracking_prevention,
-            },
-        );
         trace.event("engine_ready");
         let mut blocker =
             crate::blocker::BlockerState::load(profile.root(), &settings.blocker_allow);
@@ -1343,7 +1341,6 @@ impl Browser {
                 .and_then(|(_, v)| v.network_session());
             existing.unwrap_or_else(|| {
                 let session = engine::session(None).expect("ephemeral session");
-                engine::tracking(&session, settings::TrackingLevel::Strict);
                 session.connect_download_started(|_, d| d.cancel());
                 session
             })

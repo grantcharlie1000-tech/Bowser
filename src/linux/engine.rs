@@ -74,15 +74,6 @@ pub fn restrict(
     });
 }
 
-pub fn tracking(session: &NetworkSession, level: crate::settings::TrackingLevel) {
-    if let Some(cookies) = session.cookie_manager() {
-        cookies.set_accept_policy(match level {
-            crate::settings::TrackingLevel::Strict => webkit6::CookieAcceptPolicy::NoThirdParty,
-            crate::settings::TrackingLevel::Balanced => webkit6::CookieAcceptPolicy::Always,
-        });
-    }
-}
-
 pub async fn clear(
     manager: &webkit6::WebsiteDataManager,
     types: webkit6::WebsiteDataTypes,

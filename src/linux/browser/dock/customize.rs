@@ -217,7 +217,6 @@ impl Browser {
             .join(id.to_string());
         let session = engine::session(Some(&path))?;
         session.connect_download_started(|_, d| d.cancel());
-        engine::tracking(&session, self.shared.settings.borrow().tracking_prevention);
         self.shared
             .app_sessions
             .borrow_mut()

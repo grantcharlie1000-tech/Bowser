@@ -212,6 +212,25 @@ impl Browser {
         })
     }
 
+    fn protect_app(&self, content: &webkit6::UserContentManager, url: &str) {
+        content.remove_all_scripts();
+        self.shared.site_protection(content, false, url);
+        crate::blocker::webkit::scripts::install(
+            content,
+            &self.shared.blocker.borrow(),
+            false,
+            self.shared.settings.borrow().block_youtube_video_ads,
+        );
+    }
+
+    pub(in crate::linux::browser) fn refresh_app_protection(&self) {
+        if let Some(view) = self.dock_view("app")
+            && let Some(content) = view.user_content_manager()
+        {
+            self.protect_app(&content, &view.uri().unwrap_or_default());
+        }
+    }
+
     pub(in crate::linux::browser) fn open_app(self: &Rc<Self>, id: u32) {
         if self.panel_app_id() == Some(id) {
             return self.close_dock();
@@ -224,13 +243,7 @@ impl Browser {
             Err(e) => return self.message(&e),
         };
         let content = webkit6::UserContentManager::new();
-        self.shared.site_protection(&content, false, &info.url);
-        crate::blocker::webkit::scripts::install(
-            &content,
-            &self.shared.blocker.borrow(),
-            false,
-            self.shared.settings.borrow().block_youtube_video_ads,
-        );
+        self.protect_app(&content, &info.url);
         let v = WebView::builder()
             .user_content_manager(&content)
             .network_session(&network)

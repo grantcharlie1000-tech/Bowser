@@ -1,5 +1,6 @@
 import { sendPanel, type Inbound, type PanelFields, type SnapshotMsg } from '../protocol';
 import { el } from '../dom';
+import { LINUX } from '../platform';
 import { CHOICES, CHOICE_LABEL, KINDS, KIND_LABEL, PRIVATE_TABS_NOTE, PRIVATE_TABS_TITLE, deniedText, filterSites, hasStored, parsePrivacySnapshot, privacyCommand, setPermissionCommand, storedCount, type Choice, type Kind, type PrivacySnapshot, type SiteRow } from './privacy-logic';
 import { emptyState, enter, pageSection, panelHeader, searchField, segmented, settingRow, textButton, type PageSection } from './kit';
 import { mountProtection } from './protection';
@@ -213,7 +214,9 @@ export function mountPrivacyDashboard({ column, status, scroll, section = pageSe
     const protection = section('Protection');
     protection.body.append(
       settingRow('Tracker blocking', null, onOff(snapshot.blockerSetting)),
-      settingRow('SmartScreen', null, onOff(snapshot.smartScreen)),
+      LINUX
+        ? settingRow('Third-party cookies', null, snapshot.trackingSetting === 'strict' ? 'Blocked' : 'Managed by WebKit')
+        : settingRow('SmartScreen', null, onOff(snapshot.smartScreen)),
       settingRow('Tab sleeping', null, snapshot.sleeping ? `On, after ${snapshot.sleepAfter} seconds` : 'Off'),
       settingRow('Efficiency mode', null, snapshot.efficiencyActive ? 'Active' : 'Not active'),
     );

@@ -116,24 +116,35 @@ fn rules(b: &Blocker) -> Vec<Value> {
 pub struct Filters {
     trackers: Option<UserContentFilter>,
     ads: Option<UserContentFilter>,
+    pub strict_cookies: UserContentFilter,
 }
 
 impl Filters {
     pub fn compile(dir: &Path, state: &BlockerState) -> Result<Self, String> {
         let cache = dir.join("Cache/Filters");
         let store = UserContentFilterStore::new(cache.to_str().ok_or("Invalid profile path")?);
-        let compile = |name: &str, blocker: &Blocker| {
-            let list = rules(blocker);
-            if list.is_empty() {
-                return Ok(None);
-            }
+        let save = |name: &str, list: Vec<Value>| {
             let data = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
             glib::MainContext::default()
                 .block_on(store.save_future(name, &glib::Bytes::from_owned(data)))
-                .map(Some)
                 .map_err(|e| format!("Cannot load content filter: {e}"))
         };
+        let compile = |name: &str, blocker: &Blocker| {
+            let list = rules(blocker);
+            (!list.is_empty()).then(|| save(name, list)).transpose()
+        };
+        // WebKit ignores the cookie manager's NoThirdParty policy when its
+        // tracking prevention is on. Keep that protection and strip cookies
+        // from third-party requests even when the site allows advertising.
+        let strict_cookies = save(
+            "strict-cookies",
+            vec![json!({
+                "trigger": {"url-filter": ".*", "load-type": ["third-party"]},
+                "action": {"type": "block-cookies"}
+            })],
+        )?;
         Ok(Self {
+            strict_cookies,
             trackers: compile("trackers", &state.trackers)?,
             ads: compile("ads", &state.matcher)?,
         })
