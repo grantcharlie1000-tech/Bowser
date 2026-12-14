@@ -284,6 +284,7 @@ impl Browser {
             item("sessions", "Saved sessions…", "folder").enabled(saved),
             item("calm", "Hide distractions", "eye-off").enabled(web),
             self.capture_menu(),
+            item("picture-in-picture", "Picture in picture", "pip").enabled(web),
             item("ocr", "Extract visible text", "file-text").enabled(web),
             item("passwords", "Passwords & autofill", "key").enabled(saved),
             item("extensions", "Extensions", "puzzle"),
@@ -426,7 +427,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn tab_menu(self: &Rc<Self>, id: TabId) {
+    pub(super) fn show_tab_menu(self: &Rc<Self>, id: TabId, playing: bool) {
         let Some(tab) = self.model.borrow().tabs.get(id).cloned() else {
             return;
         };
@@ -435,7 +436,7 @@ impl Browser {
             .borrow()
             .get(&id)
             .is_some_and(|view| view.is_muted());
-        let rows = vec![
+        let mut rows = vec![
             item("new-tab", "New tab", "plus"),
             item("reload", "Reload", "reload"),
             item(
@@ -457,6 +458,12 @@ impl Browser {
             item("reopen-tab", "Reopen closed tab", "tab-restore"),
             item("close-tab", "Close tab", "tab-close"),
         ];
+        if crate::page_tools::pip_menu_entry(
+            playing,
+            self.shared.settings.borrow().page_tools.pip_menu,
+        ) {
+            rows.insert(4, item("picture-in-picture", "Picture in picture", "pip"));
+        }
         self.menu_list("tab", rows, move |w, action| {
             if w.model.borrow().tabs.get(id).is_none() {
                 return;

@@ -371,6 +371,7 @@ impl Browser {
                 return;
             }
             id if id.starts_with("capture-") => return self.capture(id),
+            "picture-in-picture" => return self.toggle_video(),
             "command-palette" => "commands",
             "zoom-in" => "in",
             "zoom-out" => "out",

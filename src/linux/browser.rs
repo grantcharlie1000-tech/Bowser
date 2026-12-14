@@ -49,6 +49,7 @@ mod privacy;
 mod reading;
 mod shortcuts;
 mod update_ui;
+mod video;
 
 struct Shared {
     ui: Option<super::ui::Context>,
@@ -374,6 +375,7 @@ impl Shared {
 }
 
 struct Browser {
+    player: RefCell<Option<video::Player>>,
     controls: OnceCell<controls::Controls>,
     overlay: gtk::Overlay,
     popup: RefCell<Option<gtk::Overlay>>,
@@ -506,6 +508,7 @@ impl Browser {
         let this = Rc::new(Self {
             shared,
             window,
+            player: RefCell::default(),
             controls: OnceCell::new(),
             overlay,
             popup: RefCell::default(),
@@ -658,6 +661,7 @@ impl Browser {
                     w.primary.set(false);
                     next.changed();
                 }
+                w.stop_video();
                 w.finish();
                 Propagation::Proceed
             }
@@ -1048,6 +1052,9 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        if self.popout_for(id) {
+            self.stop_video();
+        }
         self.reading.borrow_mut().remove(&id);
         self.icons.borrow_mut().remove(&id);
         self.feeds.borrow_mut().remove(&id);
@@ -1074,6 +1081,9 @@ impl Browser {
     fn show_active(self: &Rc<Self>) {
         let id = self.active();
         let pair = self.model.borrow().split;
+        if self.popout_for(id) || pair.is_some() {
+            self.stop_video();
+        }
         if let Some((a, b)) = pair
             && let Some(left) = self.ensure_view(a)
             && let Some(right) = self.ensure_view(b)
@@ -1220,6 +1230,9 @@ impl Browser {
                     return;
                 }
                 if event == LoadEvent::Started {
+                    if w.popout_for(id) {
+                        w.stop_video();
+                    }
                     w.reading.borrow_mut().entry(id).or_default().reset();
                     w.blocks.borrow_mut().remove(&id);
                     w.feeds.borrow_mut().remove(&id);
@@ -1358,7 +1371,7 @@ impl Browser {
             #[upgrade_or]
             true,
             move |_| {
-                if id != w.active() {
+                if id != w.active() || w.popout_for(id) {
                     return true;
                 }
                 w.fullscreen(true);
