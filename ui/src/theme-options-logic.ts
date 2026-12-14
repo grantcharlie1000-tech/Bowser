@@ -1,7 +1,8 @@
+import { LINUX } from './platform';
 export type ThemeOptionValue = string | number | boolean;
 export type ThemeOptionValues = { readonly [key: string]: ThemeOptionValue };
 
-export const SCHEDULES = [['system', 'System', 'Follow Windows'], ['none', 'Fixed', 'One look'], ['time', 'Timed', 'By time']] as const;
+export const SCHEDULES = [['system', 'System', LINUX ? 'Follow desktop' : 'Follow Windows'], ['none', 'Fixed', 'One look'], ['time', 'Timed', 'By time']] as const;
 export const LOOKS = [['light', 'Light'], ['dark', 'Dark']] as const;
 export const COLOURINGS = [['off', 'Off'], ['tab_bar', 'Tabs', 'Tab bar'], ['address_bar', 'Address', 'Address bar'], ['unified', 'Both']] as const;
 export const CONTRASTS = [['standard', 'Standard'], ['high', 'High']] as const;
@@ -128,7 +129,7 @@ export function scheduleNote(values: ThemeOptionValues): string {
   switch (values.theme_schedule) {
     case 'none': return values.theme_look === 'dark' ? 'Always dark.' : 'Always light.';
     case 'time': return `Light from ${String(values.theme_light_from)}, dark from ${String(values.theme_dark_from)}.`;
-    default: return 'Follows the Windows app mode.';
+    default: return LINUX ? 'Follows the desktop colour scheme.' : 'Follows the Windows app mode.';
   }
 }
 

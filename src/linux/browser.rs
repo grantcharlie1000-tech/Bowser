@@ -31,6 +31,7 @@ use webkit6::{LoadEvent, NetworkSession, WebView, gio, glib, gtk, prelude::*};
 
 mod autofill;
 mod bookmark_bar;
+mod capture;
 mod commands;
 mod controls;
 mod dialogs;
@@ -64,6 +65,7 @@ struct Shared {
     history_generation: Cell<u64>,
     recent: RefCell<crate::omnibox::History>,
     scanning: Cell<bool>,
+    capturing: Cell<bool>,
     channel: Option<super::updates::Channel>,
     checking: Cell<bool>,
     check_result: Cell<&'static str>,
@@ -283,6 +285,7 @@ impl Shared {
             recent: RefCell::default(),
             history_generation: Cell::new(0),
             scanning: Cell::new(false),
+            capturing: Cell::new(false),
             channel,
             checking: Cell::new(false),
             check_result: Cell::new("none"),
@@ -382,6 +385,7 @@ struct Browser {
     viewport: gtk::Box,
     icons: RefCell<HashMap<TabId, Vec<u8>>>,
     feeds: RefCell<HashMap<TabId, crate::feeds::discover::PageFeeds>>,
+    tab_zoom: RefCell<HashMap<TabId, u16>>,
     reading: RefCell<HashMap<TabId, reading::Page>>,
     blocks: RefCell<HashMap<TabId, u64>>,
     header: gtk::Box,
@@ -511,6 +515,7 @@ impl Browser {
             dock: Default::default(),
             page_area,
             viewport,
+            tab_zoom: RefCell::default(),
             reading: RefCell::default(),
             blocks: RefCell::default(),
             icons: RefCell::default(),
@@ -846,6 +851,7 @@ impl Browser {
     fn close(self: &Rc<Self>, id: TabId) {
         self.unsplit();
         self.remove_view(id);
+        self.tab_zoom.borrow_mut().remove(&id);
         self.model.borrow_mut().close(id);
         self.switch();
     }
@@ -1158,6 +1164,7 @@ impl Browser {
             settings.set_allow_universal_access_from_file_urls(false);
         }
         let weak = Rc::downgrade(self);
+        self.wheel_zoom(id, &view);
         self.permissions(id, &view);
         self.observe_blocks(id, &view);
         if !private && !self.shared.profile.is_guest() {
@@ -1221,14 +1228,8 @@ impl Browser {
                 if event == LoadEvent::Committed || event == LoadEvent::Finished {
                     w.page_changed(id, view);
                     if let Some(uri) = view.uri() {
-                        let default = w.shared.settings.borrow().default_zoom;
-                        let zoom = if private {
-                            default
-                        } else {
-                            w.shared.sites.borrow().zoom_for_uri(&uri, default)
-                        };
                         if event == LoadEvent::Committed {
-                            view.set_zoom_level(site_prefs::factor_of_percent(zoom))
+                            w.apply_zoom(id, view);
                         }
                         if event == LoadEvent::Finished && !failed.get() {
                             w.feed_probe(id, view);
@@ -1426,24 +1427,6 @@ impl Browser {
         self.find.set_visible(false);
     }
 
-    fn zoom(&self, step: ZoomStep) {
-        if let Some(view) = self.view() {
-            let default = self.shared.settings.borrow().default_zoom;
-            let percent =
-                step.apply_with_default(site_prefs::percent_of_factor(view.zoom_level()), default);
-            view.set_zoom_level(site_prefs::factor_of_percent(percent));
-            if !self.private(self.active())
-                && let Some(origin) = site_prefs::origin_of(&self.url())
-            {
-                let _ = self.shared.sites.borrow_mut().set_zoom_deferred(
-                    &origin,
-                    Some(percent),
-                    default,
-                );
-            }
-        }
-    }
-
     fn action(self: &Rc<Self>, key: &str) {
         self.refresh_controls();
         let id = self.active();
@@ -1626,7 +1609,7 @@ impl Browser {
 impl Shared {
     fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
         content.remove_all_scripts();
-        reading::inject(content);
+        reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
         if !private
             && !self.profile.is_guest()
             && crate::passwords::PasswordStore::login_events_available()

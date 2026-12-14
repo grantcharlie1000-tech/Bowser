@@ -15,6 +15,7 @@ const BRIDGE: &str = r#"
   const messages = new EventTarget();
   const host = window.webkit.messageHandlers.bowser;
   const webview = Object.freeze({
+    platform: 'linux',
     postMessage(text) { if (typeof text === 'string') host.postMessage(text); },
     addEventListener: messages.addEventListener.bind(messages),
     removeEventListener: messages.removeEventListener.bind(messages)

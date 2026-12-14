@@ -12,6 +12,7 @@
 //     .bw-separator
 //     .bw-siteinfo-footer > .bw-button (reset), .bw-siteinfo-policy
 // Controls send `act` (the popup stays open) and Rust answers with a refreshed page.
+import { LINUX } from './platform';
 import { icon, type IconName } from './icons';
 import { sendPopupAct, sendPopupDismiss, sendPopupSize, type Security } from './protocol';
 import {
@@ -253,7 +254,7 @@ export function createSiteInfoView(root: HTMLElement): PageView {
     reset.prepend(icon('reset'));
     reset.disabled = !msg.reset;
     reset.addEventListener('click', () => { if (!busy()) act(ACT_RESET, 0, reset); });
-    footer.append(reset, el('p', 'bw-siteinfo-policy', 'Sites never get a prompt. Anything not allowed here is blocked. Links you click still open in new tabs.'));
+    footer.append(reset, el('p', 'bw-siteinfo-policy', LINUX ? 'Bowser may ask you to confirm a request from this page. Blocked permissions stay off.' : 'Sites never get a prompt. Anything not allowed here is blocked. Links you click still open in new tabs.'));
     nodes.push(footer);
 
     page.replaceChildren(...nodes);

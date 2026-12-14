@@ -6,6 +6,7 @@
 // Secrets: a password is shown only after "Show", arrives once in the next snapshot, and is cleared
 // from the row again when it is hidden, after 30 seconds, or when the page is hidden. Copying happens
 // in Bowser, which clears the clipboard after 30 seconds.
+import { LINUX } from './platform';
 import { el, icon, type IconName } from './dom';
 import { iconButton, textButton } from './panels/kit';
 import { glyphTile } from './settings-tiles';
@@ -473,7 +474,7 @@ export function mountPasswordsSection(options: PasswordsSectionOptions): Passwor
   importPanel.setAttribute('aria-live', 'polite');
   const note = el('p', 'pw-note');
   note.append(icon('info', { size: 14, fine: true }));
-  note.append(document.createTextNode('Export files hold passwords as plain text. Delete the file once the import is done. Passkeys stay in Windows Hello.'));
+  note.append(document.createTextNode(LINUX ? 'Export files hold passwords as plain text. Delete the file once the import is done.' : 'Export files hold passwords as plain text. Delete the file once the import is done. Passkeys stay in Windows Hello.'));
   moveGroup.card.append(providerRow, steps, importRow, importPanel, note);
 
   function renderMove(): void {
@@ -600,7 +601,7 @@ export function mountPasswordsSection(options: PasswordsSectionOptions): Passwor
   const cardEditorHost = el('div', 'pw-cc-editor-host');
   const cardNote = el('p', 'pw-note');
   cardNote.append(icon('lock', { size: 14, fine: true }));
-  cardNote.append(document.createTextNode('Card numbers are encrypted for your Windows account. Security codes are never saved.'));
+  cardNote.append(document.createTextNode(LINUX ? 'Card numbers are encrypted using your desktop keyring. Security codes are never saved.' : 'Card numbers are encrypted for your Windows account. Security codes are never saved.'));
   cardGroup.card.append(cardList, cardEditorHost, cardNote);
 
   function cardArt(card: { brand: string; last4: string; expiry: string; name: string; nick?: string }, live = false): HTMLElement {

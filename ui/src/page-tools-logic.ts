@@ -1,6 +1,7 @@
 // Pure logic of the settings page's "Page tools" section (src/chrome_host/page_tools_page.rs): the
 // snapshot contract, the rows the nav search indexes, and the command text. No DOM here;
 // test/page-tools.mjs covers all of it.
+import { LINUX } from './platform';
 import type { RowSpec } from './settings-page-logic';
 import type { SnapshotMsg } from './protocol';
 
@@ -54,9 +55,11 @@ export function parsePageToolsSnapshot(d: SnapshotMsg['d']): PageToolsSnapshot |
   return { s: v as unknown as PageToolsValues, guest: d.guest, ack: d.ack, error: d.error };
 }
 
-/** A folder the page may ask for: a drive-letter path on this PC, nothing that names another machine or a device. */
+/** Match the platform rules in src/page_tools.rs. */
 export function isCaptureDir(text: string): boolean {
   if (text === '') return true;
+  if (LINUX) return text.length <= MAX_DIR && text.startsWith('/') && !text.startsWith('//')
+    && !/[\u0000-\u001f\u007f-\u009f]/.test(text) && !text.split('/').some((part) => part === '.' || part === '..');
   if (text.length > MAX_DIR || /[\u0000-\u001f<>"|?*]/.test(text) || !/^[A-Za-z]:[\\/]/.test(text) || text.slice(2).includes(':')) return false;
   return !text.slice(2).split(/[\\/]/).some((part) => part === '..' || part === '.' || part.endsWith(' ') || (part.length > 1 && part.endsWith('.')));
 }
@@ -87,7 +90,7 @@ export function setFields(key: PageToolsKey, value: boolean | number | string): 
 const S = (id: string, label: string, description: string, keywords: string): RowSpec => ({ id, section: 'pagetools', label, description, keywords });
 
 export const PAGE_TOOLS_ROWS: readonly RowSpec[] = [
-  S('ptCaptureDir', 'Folder', '', 'capture screenshot folder directory save pictures location Capture folder Where captures are saved. Empty is Pictures\\Bowser. A folder on this PC, such as C:\\Users\\you\\Pictures.'),
+  S('ptCaptureDir', 'Folder', LINUX ? 'Leave blank to use Pictures/Bowser.' : '', 'capture screenshot folder directory save pictures location Capture folder Where captures are saved. Empty is Pictures\\Bowser. A folder on this PC, such as C:\\Users\\you\\Pictures.'),
   S('ptCaptureName', 'File name', '', 'capture screenshot file name template pattern date time Capture file name Use {host}, {title}, {date}, {time} and {mode} (visible, full or selection).'),
   S('ptCaptureFormat', 'Format', '', 'capture screenshot format png jpeg jpg image type Capture format PNG keeps every pixel. JPEG makes smaller files.'),
   S('ptSpatial', 'Link keys', '', 'spatial navigation links keyboard arrow shift focus move Move between links with Shift and the arrow keys Shift+arrow keys jump to the nearest link, Enter opens it and Ctrl+Enter opens it in a new tab. Not used while you type in a text field.'),

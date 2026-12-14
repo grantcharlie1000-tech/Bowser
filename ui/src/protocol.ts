@@ -667,6 +667,7 @@ export type Inbound =
   | SnapshotMsg;
 
 interface WebViewLike {
+  readonly platform?: 'linux';
   postMessage(message: string): void;
   addEventListener(type: 'message', listener: (ev: { readonly data: unknown }) => void): void;
 }

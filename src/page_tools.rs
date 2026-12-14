@@ -8,7 +8,9 @@
 //! page is cut into slices, which zoom a navigation lands on) are here so each can be tested without
 //! a window; `crate::capture` and `crate::app::page_tools` do the work with them.
 
-use std::path::{Component, Path, PathBuf};
+#[cfg(not(target_os = "linux"))]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------------------------
 // Settings
@@ -342,9 +344,20 @@ impl PageTools {
 // Capture: where a file goes and what it is called
 // ---------------------------------------------------------------------------------------------
 
+/// Accept absolute Linux paths, excluding relative components. A Windows
+/// setting in an imported profile must never become a relative folder here.
+#[cfg(target_os = "linux")]
+pub fn valid_dir(value: &str) -> bool {
+    value.starts_with('/') && !value.starts_with("//")
+        && value.chars().count() <= MAX_DIR_CHARS
+        && !value.chars().any(char::is_control)
+        && !value.split('/').any(|part| matches!(part, ".." | "."))
+}
+
 /// A folder the user may type: a drive-letter path on this PC, no `..`, no device or UNC prefix, no
 /// characters Windows refuses in a path. Bowser writes files there, so nothing that could reach
 /// another machine or a device is accepted.
+#[cfg(not(target_os = "linux"))]
 pub fn valid_dir(value: &str) -> bool {
     let bytes = value.as_bytes();
     value.chars().count() <= MAX_DIR_CHARS
@@ -401,6 +414,13 @@ impl Stamp {
                 minute: t.wMinute as u8,
                 second: t.wSecond as u8,
             }
+        }
+        #[cfg(target_os = "linux")]
+        if let Ok(t) = webkit6::glib::DateTime::now_local() {
+            return Self {
+                year: t.year() as u16, month: t.month() as u8, day: t.day_of_month() as u8,
+                hour: t.hour() as u8, minute: t.minute() as u8, second: t.second() as u8,
+            };
         }
         #[cfg(not(windows))]
         {
@@ -704,6 +724,18 @@ mod tests {
         assert_eq!(text.lines().count(), 2 + KEYS.len());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capture_folder_must_be_an_absolute_linux_path() {
+        for ok in ["/tmp", "/home/user/My Pictures", "/home/jo/写真/"] {
+            assert!(valid_dir(ok));
+        }
+        for bad in ["", "//host/captures", "C:/Users", "relative", "/tmp/../tmp", "/tmp/.", "/tmp/\0", "/tmp/\n"] {
+            assert!(!valid_dir(bad));
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn folders_accept_a_local_drive_path_and_nothing_else() {
         for ok in ["C:\\Users\\me\\Pictures", "D:/captures", "C:\\a b\\c", "E:\\"] {

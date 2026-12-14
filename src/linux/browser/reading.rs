@@ -6,14 +6,18 @@ use crate::{
     translate::{self as tr, Offer, OfferInput, ReplyCode, google},
 };
 
-const WORLD: &str = "org.bowser.reading";
+pub(super) const WORLD: &str = "org.bowser.reading";
 
-pub(super) fn inject(content: &webkit6::UserContentManager) {
+pub(super) fn inject(content: &webkit6::UserContentManager, spatial: bool) {
     // A named world created just for evaluate_javascript may be released
     // between calls. Keep the script world (and its document expandos) alive
     // for collect/apply/restore and for entering/leaving Reader.
     content.add_script(&webkit6::UserScript::for_world(
-        "void document;",
+        if spatial {
+            crate::page_tools::SPATIAL_SCRIPT
+        } else {
+            "void document;"
+        },
         webkit6::UserContentInjectedFrames::TopFrame,
         webkit6::UserScriptInjectionTime::Start,
         WORLD,

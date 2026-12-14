@@ -12,9 +12,9 @@ import * as esbuild from 'esbuild';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
-const bundle = (entry) => {
+const bundle = (entry, instance = '') => {
   const out = esbuild.buildSync({ entryPoints: [join(here, '..', 'src', entry)], bundle: true, format: 'esm', platform: 'neutral', write: false, logLevel: 'silent' });
-  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].contents).toString('base64')}`);
+  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].contents).toString('base64')}#${instance}`);
 };
 globalThis.window = { chrome: { webview: { postMessage() {}, addEventListener() {} } } };
 const logic = await bundle('page-tools-logic.ts');
@@ -49,6 +49,18 @@ test('a change is one key and value, and a value Rust would refuse never leaves 
   assert.equal(logic.setFields('pt_capture_name', '{host'), null);
   assert.deepEqual(logic.setFields('pt_capture_name', '{title} - {mode}'), { a: 'ptset', text: 'pt_capture_name={title} - {mode}' });
   assert.equal(logic.setFields('dd_max_results', 3), null, 'not this section\'s key');
+});
+
+test('Linux capture directories must be absolute and have no relative components', async () => {
+  const webview = globalThis.window.chrome.webview;
+  webview.platform = 'linux';
+  try {
+    const linux = await bundle('page-tools-logic.ts', 'linux');
+    assert.deepEqual(linux.setFields('pt_capture_dir', '/home/me/My screenshots'), { a: 'ptset', text: 'pt_capture_dir=/home/me/My screenshots' });
+    for (const dir of ['../directory', '/home/../etc', '//host/share', 'Z:/Files', '/tmp/.', '/tmp/\0']) {
+      assert.equal(linux.setFields('pt_capture_dir', dir), null);
+    }
+  } finally { delete webview.platform; }
 });
 
 test('Page tools: the screenshot folder in view, the tuning behind More, the zoom rows beside page zoom', () => {

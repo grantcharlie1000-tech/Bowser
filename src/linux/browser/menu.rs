@@ -283,6 +283,7 @@ impl Browser {
             item("command-palette", "Command palette…", "command"),
             item("sessions", "Saved sessions…", "folder").enabled(saved),
             item("calm", "Hide distractions", "eye-off").enabled(web),
+            self.capture_menu(),
             item("ocr", "Extract visible text", "file-text").enabled(web),
             item("passwords", "Passwords & autofill", "key").enabled(saved),
             item("extensions", "Extensions", "puzzle"),

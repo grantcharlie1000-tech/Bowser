@@ -1,3 +1,4 @@
+import { LINUX } from './platform';
 // Pure logic for the first-run welcome (`bowser://settings/welcome`, docs/design/welcome.md): the
 // steps, their words, which choice each step shows as picked for a settings snapshot, and where Back
 // and Continue go. No DOM here; test/settings-page.mjs covers it.
@@ -40,7 +41,7 @@ export const IMPORT_FILE_LABEL = 'File';
 export const IMPORT_OPENED = 'Importing…';
 export const DEFAULT_LABEL = 'Set as default';
 export const DEFAULT_ALREADY = 'Bowser is your default browser.';
-export const DEFAULT_ASKED = 'Pick Bowser in Windows settings.';
+export const DEFAULT_ASKED = LINUX ? 'Check the default browser in your desktop settings.' : 'Pick Bowser in Windows settings.';
 export const READ_ONLY_NOTE = 'Settings could not be read. Choices won’t be saved.';
 
 /** Where Back and Continue go from `step`; `null` past either end. */
@@ -88,7 +89,7 @@ export function lookChoiceOf(schedule: string, look: string): LookChoice | null 
 
 /** Accent swatches: the Windows accent (empty) first, then a few that read on light and dark glass. */
 export const ACCENTS: ReadonlyArray<readonly [string, string]> = [
-  ['', 'Windows accent'],
+  ['', LINUX ? 'System accent' : 'Windows accent'],
   ['#2f7cf6', 'Blue'],
   ['#7c5cff', 'Violet'],
   ['#0f9d8a', 'Teal'],

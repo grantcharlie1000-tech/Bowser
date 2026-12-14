@@ -1,3 +1,4 @@
+import { LINUX } from './platform';
 import { onInbound, send, sendPanel, type Inbound, type PanelFields, type SettingsSection } from './protocol';
 import { applyTheme } from './view';
 import { el, icon, type IconName } from './dom';
@@ -638,7 +639,7 @@ export function startSettingsPage(root: HTMLElement): void {
   row(layoutCard, 'uiZoom', uiZoomWrap);
 
   const themeCard = card('appearance', 'Theme');
-  const theme = segmentedControl<ThemeMode>('Palette', THEME_MODES.map((key) => [key, key === 'helium' ? 'Helium' : 'Windows', key === 'helium' ? 'Helium colours' : 'Windows accent colour'] as const), (value) => change((d) => { d.theme = value; d.themeAccent = ''; }));
+  const theme = segmentedControl<ThemeMode>('Palette', THEME_MODES.map((key) => [key, key === 'helium' ? 'Helium' : LINUX ? 'System' : 'Windows', key === 'helium' ? 'Helium colours' : LINUX ? 'System accent colour' : 'Windows accent colour'] as const), (value) => change((d) => { d.theme = value; d.themeAccent = ''; }));
   row(themeCard, 'theme', theme.root);
   const accentInput = el('input', 'sp-color');
   accentInput.type = 'color';

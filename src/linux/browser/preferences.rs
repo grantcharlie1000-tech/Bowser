@@ -95,17 +95,111 @@ impl Browser {
             settings.set_default_font_size((16 * percent + 50) / 100);
             settings.set_default_monospace_font_size((13 * percent + 50) / 100);
         }
-        let zoom = if !self.private(id)
-            && let Some(url) = view.uri()
-        {
-            self.shared
-                .sites
-                .borrow()
-                .zoom_for_uri(&url, s.default_zoom)
-        } else {
+        self.apply_zoom(id, view);
+    }
+
+    pub(super) fn apply_zoom(&self, id: TabId, view: &WebView) {
+        let s = self.shared.settings.borrow();
+        let scope = s.page_tools.zoom_scope;
+        let zoom = if self.private(id) {
             s.default_zoom
+        } else {
+            view.uri().map_or(s.default_zoom, |url| {
+                self.shared
+                    .sites
+                    .borrow()
+                    .zoom_for_uri(&url, s.default_zoom)
+            })
         };
-        view.set_zoom_level(site_prefs::factor_of_percent(zoom));
+        let current = site_prefs::percent_of_factor(view.zoom_level());
+        let override_zoom = self.tab_zoom.borrow().get(&id).copied();
+        if let Some(percent) = override_zoom
+            .filter(|_| !crate::page_tools::zoom_is_stored(scope))
+            .or_else(|| {
+                crate::page_tools::zoom_on_commit(
+                    scope,
+                    override_zoom.is_some(),
+                    current,
+                    zoom,
+                    s.default_zoom,
+                )
+            })
+        {
+            view.set_zoom_level(site_prefs::factor_of_percent(percent));
+        }
+    }
+
+    pub(super) fn wheel_zoom(self: &Rc<Self>, id: TabId, view: &WebView) {
+        use gtk::EventControllerScrollFlags as Flags;
+        let scroll = gtk::EventControllerScroll::new(Flags::VERTICAL | Flags::DISCRETE);
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        scroll.connect_scroll(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |c, _, dy| {
+                if dy == 0.
+                    || !c
+                        .current_event_state()
+                        .contains(gdk::ModifierType::CONTROL_MASK)
+                    || !w.shared.settings.borrow().page_tools.wheel_zoom
+                {
+                    return Propagation::Proceed;
+                }
+                w.zoom_tab(id, if dy < 0. { ZoomStep::In } else { ZoomStep::Out });
+                Propagation::Stop
+            }
+        ));
+        view.add_controller(scroll);
+    }
+
+    pub(super) fn zoom(&self, step: ZoomStep) {
+        self.zoom_tab(self.active(), step)
+    }
+
+    fn zoom_tab(&self, id: TabId, step: ZoomStep) {
+        let Some(view) = self.views.borrow().get(&id).cloned() else {
+            return;
+        };
+        let (default, scope) = {
+            let s = self.shared.settings.borrow();
+            (s.default_zoom, s.page_tools.zoom_scope)
+        };
+        let percent =
+            step.apply_with_default(site_prefs::percent_of_factor(view.zoom_level()), default);
+        view.set_zoom_level(site_prefs::factor_of_percent(percent));
+        if !crate::page_tools::zoom_is_stored(scope) {
+            if step == ZoomStep::Reset {
+                self.tab_zoom.borrow_mut().remove(&id);
+            } else {
+                self.tab_zoom.borrow_mut().insert(id, percent);
+            }
+        } else if !self.private(id)
+            && let Some(origin) = view.uri().and_then(|s| site_prefs::origin_of(&s))
+        {
+            if self
+                .shared
+                .sites
+                .borrow_mut()
+                .set_zoom_deferred(&origin, Some(percent), default)
+                .is_err()
+            {
+                self.message("Could not save the site zoom.");
+            }
+            for w in self.shared.windows.borrow().iter() {
+                for (&peer, v) in w.views.borrow().iter() {
+                    if v != &view
+                        && !w.private(peer)
+                        && v.uri().and_then(|s| site_prefs::origin_of(&s)).as_ref() == Some(&origin)
+                    {
+                        v.set_zoom_level(site_prefs::factor_of_percent(percent));
+                    }
+                }
+                w.refresh_controls();
+            }
+        }
+        self.refresh_controls();
     }
 
     pub(super) fn change_setting(self: &Rc<Self>, edit: impl FnOnce(&mut Settings)) {
@@ -144,7 +238,10 @@ impl Browser {
             || old.sidebar_collapsed != s.sidebar_collapsed
             || old.tabs != s.tabs
             || old.show_home_button != s.show_home_button;
-        let pages = old.default_zoom != s.default_zoom || old.font_size != s.font_size;
+        let spatial = (old.page_tools.spatial_nav != s.page_tools.spatial_nav)
+            .then_some(s.page_tools.spatial_nav);
+        let scope = old.page_tools.zoom_scope != s.page_tools.zoom_scope;
+        let pages = scope || old.default_zoom != s.default_zoom || old.font_size != s.font_size;
         let retention_changed = old.history_retention != s.history_retention;
         history_retention::set_current(s.history_retention);
         crate::spoiler_feed::set_enabled(s.spoiler.enabled && s.spoiler.feed);
@@ -164,6 +261,9 @@ impl Browser {
             });
         }
         for w in self.shared.windows.borrow().iter() {
+            if scope {
+                w.tab_zoom.borrow_mut().clear();
+            }
             w.pages.start.take();
             w.panel_layout();
             w.refresh_controls();
@@ -183,7 +283,23 @@ impl Browser {
                 if pages {
                     w.apply_page_preferences(id, view)
                 }
-                if content && let Some(manager) = view.user_content_manager() {
+                if let Some(enabled) = spatial {
+                    let script = if enabled {
+                        crate::page_tools::SPATIAL_SCRIPT
+                    } else {
+                        crate::page_tools::SPATIAL_OFF_SCRIPT
+                    };
+                    view.evaluate_javascript(
+                        script,
+                        Some(reading::WORLD),
+                        None,
+                        None::<&gio::Cancellable>,
+                        |_| {},
+                    );
+                }
+                if (content || spatial.is_some())
+                    && let Some(manager) = view.user_content_manager()
+                {
                     self.shared.configure_content(&manager, w.private(id));
                     self.shared.configure_site(
                         &manager,

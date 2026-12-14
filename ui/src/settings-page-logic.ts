@@ -1,3 +1,4 @@
+import { LINUX } from './platform';
 import { MAX_SETTINGS_SAVE, SETTINGS_SECTIONS, utf8Bytes, type SettingsSection } from './protocol';
 import { localNameError } from './composer-logic';
 import { parseStartSettings, startSaveLines, type StartSettings } from './start-page-logic';
@@ -319,7 +320,7 @@ const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   et: 'Estonian', is: 'Icelandic', ga: 'Irish', cy: 'Welsh', sq: 'Albanian', ca: 'Catalan', eu: 'Basque', gl: 'Galician', af: 'Afrikaans',
   sw: 'Swahili', mk: 'Macedonian', be: 'Belarusian', ka: 'Georgian', hy: 'Armenian', az: 'Azerbaijani', kk: 'Kazakh',
 };
-export const TRANSLATE_TARGET_SYSTEM_LABEL = 'My Windows language';
+export const TRANSLATE_TARGET_SYSTEM_LABEL = LINUX ? 'My system language' : 'My Windows language';
 export function languageName(code: string): string {
   return Object.hasOwn(LANGUAGE_NAMES, code) ? LANGUAGE_NAMES[code]! : code;
 }
