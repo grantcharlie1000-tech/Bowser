@@ -220,6 +220,7 @@ impl Browser {
     ) {
         let f = match cmd {
             Command::Ready => {
+                ui::send(view, &[wire::go_json(section)]);
                 self.settings_snapshot(view, Ack::None, "");
                 self.ocr_settings(view, None);
                 if section == Some(Section::Passwords) {
@@ -231,15 +232,12 @@ impl Browser {
                 self.keys_settings(view, keys::Ack::None, "", None);
                 ui::send(
                     view,
-                    &[
-                        tools::snapshot_json(
-                            &self.shared.settings.borrow().page_tools,
-                            self.shared.profile.is_guest(),
-                            tools::Ack::None,
-                            "",
-                        ),
-                        wire::go_json(section),
-                    ],
+                    &[tools::snapshot_json(
+                        &self.shared.settings.borrow().page_tools,
+                        self.shared.profile.is_guest(),
+                        tools::Ack::None,
+                        "",
+                    )],
                 );
                 return;
             }

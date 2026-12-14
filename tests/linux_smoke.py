@@ -411,8 +411,8 @@ def accessible(name, role=None, visible=True):
 
 def press_control(name, role=None):
     x, y = accessible(name, role)
-    if role == "menu item":
-        # An opening menu can move when the renderer reports its final size.
+    if role in ("menu item", "combo box"):
+        # Menus and filtered settings can move while WebKit finishes layout.
         time.sleep(0.2)
         x, y = accessible(name, role)
     xdo("mousemove", str(x), str(y), "click", "1")

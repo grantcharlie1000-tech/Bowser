@@ -322,6 +322,18 @@ test('a deep link received before the Settings snapshot anchors after it arrives
   assert.ok(h.visible());
 });
 
+test('typing a search supersedes a deep link waiting for the initial snapshot', () => {
+  const h = harness({ snapshot: false });
+  h.go('pagetools');
+  const input = h.app.querySelector('.sp-search-input');
+  input.value = 'ocr'; input.dispatch('input');
+  h.deliver(fixture.snap); h.flush();
+  assert.equal(input.value, 'ocr');
+  h.go('privacy'); h.flush();
+  assert.equal(input.value, '');
+  assert.equal(h.current(), 'privacy');
+});
+
 for (const snapshot of [true, false]) test(`Extensions deep link leaves Simple settings (snapshot ready: ${snapshot})`, () => {
   const h = harness({ view: 'simple', snapshot });
   h.go('extensions');

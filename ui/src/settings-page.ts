@@ -2271,7 +2271,8 @@ export function startSettingsPage(root: HTMLElement): void {
       page.classList.add('bw-enter', 'is-rise', 'is-entered');
       mark.classList.add('is-turn');
       requestAnimationFrame(paintNav);
-      if (wanted !== null) { const target = wanted; wanted = null; go(target, false, false); }
+      if (wanted !== null && query === '') go(wanted, false, false);
+      wanted = null;
     }
   };
   onInbound(receive);
