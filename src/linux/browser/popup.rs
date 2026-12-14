@@ -32,10 +32,11 @@ impl Browser {
     }
     pub(super) fn close_popup(&self) {
         if let Some(pop) = self.popup.take() {
+            self.palette.close();
             self.overlay.remove_overlay(&pop)
         }
     }
-    fn position_popup(&self, view: &WebView, x: i32, y: i32, width: i32, height: i32) {
+    pub(super) fn position_popup(&self, view: &WebView, x: i32, y: i32, width: i32, height: i32) {
         let parent_w = self.overlay.width().max(160);
         let parent_h = self.overlay.height().max(128);
         let w = width.clamp(80, parent_w);
@@ -57,15 +58,7 @@ impl Browser {
         let (x, y) = self.pointer().map_or((0, 0), |(_, _, x, y)| {
             (x as i32 - width / 2, y as i32 - self.header.height())
         });
-        let backdrop = gtk::Box::new(Vertical, 0);
-        let click = gtk::GestureClick::builder().button(0).build();
-        click.connect_pressed(glib::clone!(
-            #[weak(rename_to=w)]
-            self,
-            move |_, _, _, _| w.close_popup()
-        ));
-        backdrop.add_controller(click);
-        let pop = gtk::Overlay::builder().child(&backdrop).build();
+        let pop = self.popup_backdrop();
         let view = context.view(
             assets::POPUP_START_URL,
             glib::clone!(
@@ -96,11 +89,35 @@ impl Browser {
                 }
             ),
         );
+        self.show_popup(pop, &view, x, y, width, height);
+    }
+
+    pub(super) fn popup_backdrop(self: &Rc<Self>) -> gtk::Overlay {
+        let backdrop = gtk::Box::new(Vertical, 0);
+        let click = gtk::GestureClick::builder().button(0).build();
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            move |_, _, _, _| w.close_popup()
+        ));
+        backdrop.add_controller(click);
+        gtk::Overlay::builder().child(&backdrop).build()
+    }
+
+    pub(super) fn show_popup(
+        &self,
+        pop: gtk::Overlay,
+        view: &WebView,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) {
         view.set_valign(gtk::Align::Start);
         view.set_halign(gtk::Align::Start);
         view.add_css_class("browser-popup");
-        self.position_popup(&view, x, y, width, height);
-        pop.add_overlay(&view);
+        self.position_popup(view, x, y, width, height);
+        pop.add_overlay(view);
         self.overlay.add_overlay(&pop);
         self.popup.replace(Some(pop));
         view.grab_focus();

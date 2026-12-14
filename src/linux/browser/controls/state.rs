@@ -72,12 +72,17 @@ impl Browser {
             density: settings.ui_density,
             compact_menus: settings.compact_menus,
             look: crate::window_prefs::Look::of(&settings.window, !self.window.is_active()),
-            bar: wire::BarItems::default(),
+            bar: wire::BarItems {
+                items: Some(settings.toolbar_buttons.join(",")),
+                tools: host::panels::toolbar::tool_buttons(&settings.toolbar_buttons),
+                extra: crate::toolbar_prefs::right_static_px(&settings).max(0) as u32,
+                feeds: 0,
+            },
             theme: host::theme_tokens(&palette),
         }
     }
 
-    pub(super) fn strip_rows(&self) -> Vec<(TabId, Option<TabGroupKey>)> {
+    pub(in crate::linux::browser) fn strip_rows(&self) -> Vec<(TabId, Option<TabGroupKey>)> {
         let model = self.model.borrow();
         let prefs = self.shared.groups.borrow();
         let auto = self.shared.settings.borrow().automatic_tab_grouping;
@@ -196,7 +201,8 @@ impl Browser {
                     remove_spacing: opts.remove_spacing_maximised,
                     maximised: self.window.is_maximized(),
                     closed: m.closed.len() as u32,
-                    ..Default::default()
+                    closed_button: s.toolbar_tabs.iter().any(|id| id == "closed-tabs"),
+                    tools: host::panels::toolbar::tool_buttons(&s.toolbar_tabs),
                 };
                 let ws = m.spaces.active();
                 let workspace = wire::workspace_json_with(

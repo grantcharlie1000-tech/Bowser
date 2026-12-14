@@ -30,11 +30,13 @@ use url::Url;
 use webkit6::{LoadEvent, NetworkSession, WebView, gio, glib, gtk, prelude::*};
 
 mod autofill;
+mod bookmark_bar;
 mod commands;
 mod controls;
 mod dialogs;
 mod dock;
 mod downloads;
+mod menu;
 mod ocr;
 mod organizers;
 mod pages;
@@ -42,6 +44,7 @@ mod panels;
 mod popup;
 mod preferences;
 mod privacy;
+mod shortcuts;
 mod update_ui;
 
 struct Shared {
@@ -358,6 +361,8 @@ struct Browser {
     controls: OnceCell<controls::Controls>,
     overlay: gtk::Overlay,
     popup: RefCell<Option<gtk::Overlay>>,
+    palette: commands::Palette,
+    bookmark_bar: bookmark_bar::Bar,
     pages: pages::Pages,
     dock: dock::Dock,
     page_area: gtk::Box,
@@ -485,6 +490,8 @@ impl Browser {
             controls: OnceCell::new(),
             overlay,
             popup: RefCell::default(),
+            palette: commands::Palette::default(),
+            bookmark_bar: bookmark_bar::Bar::default(),
             pages: pages::Pages::default(),
             dock: Default::default(),
             page_area,
@@ -1564,7 +1571,7 @@ impl Browser {
                                 inspector.show()
                             }
                         }
-                        "reader" if engine::web_url(&self.url()).is_some() => {
+                        "calm" | "reader" if engine::web_url(&self.url()).is_some() => {
                             let prefs = &self.shared.settings.borrow().page_tools;
                             let dark = gtk::Settings::default()
                                 .is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
@@ -1577,7 +1584,11 @@ impl Browser {
                                 true,
                             );
                             let script = reader::invocation_with(
-                                reader::Action::Toggle(reader::Mode::Reader),
+                                reader::Action::Toggle(if key == "calm" {
+                                    reader::Mode::Calm
+                                } else {
+                                    reader::Mode::Reader
+                                }),
                                 prefs.reader_prefs(),
                                 prefs.reader(),
                                 dark,
@@ -1599,90 +1610,12 @@ impl Browser {
     }
 
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> Propagation {
-        use gdk::Key as K;
-        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
-        let alt = mods.contains(gdk::ModifierType::ALT_MASK);
-        let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
-        let key = key.to_lower();
-        if key == K::Escape && self.popup.borrow().is_none() && self.close_focused_panel() {
-            return Propagation::Stop;
-        }
-        if key == K::Escape && self.popup.borrow().is_some() {
-            self.close_popup();
-            return Propagation::Stop;
-        }
-        let command = match key {
-            K::F11 => "fullscreen",
-            K::F12 => "inspect",
-            K::F5 if ctrl => "refresh",
-            K::F5 => "reload",
-            K::Escape => "escape",
-            K::Home if alt => "home",
-            K::Left if alt => "back",
-            K::Right if alt => "forward",
-            K::F4 if alt => {
-                self.window.close();
-                return Propagation::Stop;
-            }
-            K::r if ctrl && alt => "reader",
-            _ if !ctrl || alt => return Propagation::Proceed,
-            K::l => "address",
-            K::t if shift => "undo",
-            K::t => "new",
-            K::n if shift => "notes",
-            K::n => "window",
-            K::w if shift => {
-                self.window.close();
-                return Propagation::Stop;
-            }
-            K::w | K::F4 => "close",
-            K::p if shift => "private",
-            K::p => "print",
-            K::o if shift => "ocr",
-            K::o => "open",
-            K::s => "save",
-            K::r if shift => "refresh",
-            K::r => "reload",
-            K::f => "find",
-            K::d => "bookmark",
-            K::b => "bookmarks",
-            K::j => "downloads",
-            K::h => "history",
-            K::comma => "settings",
-            K::k if shift => "commands",
-            K::k => "address",
-            K::backslash | K::bar if shift => "split",
-            K::c if shift && self.shared.settings.borrow().ctrl_shift_c_copy_link => "copy",
-            K::equal | K::plus | K::KP_Add => "in",
-            K::minus | K::KP_Subtract => "out",
-            K::_0 => "reset",
-            K::Tab | K::ISO_Left_Tab | K::Page_Up | K::Page_Down => {
-                let ids = self.model.borrow().visible();
-                let index = ids
-                    .iter()
-                    .position(|&id| id == self.active())
-                    .unwrap_or_default();
-                let prev = shift || key == K::Page_Up;
-                self.select(ids[(index + if prev { ids.len() - 1 } else { 1 }) % ids.len()]);
-                return Propagation::Stop;
-            }
-            _ => {
-                if let Some(n @ 1..=9) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-                    let ids = self.model.borrow().visible();
-                    if let Some(&id) = if n == 9 {
-                        ids.last()
-                    } else {
-                        ids.get(n as usize - 1)
-                    } {
-                        self.select(id)
-                    }
-                    return Propagation::Stop;
-                }
-                return Propagation::Proceed;
-            }
-        };
-        self.action(command);
-        Propagation::Stop
+        self.command_key(
+            key.to_lower(),
+            mods.contains(gdk::ModifierType::CONTROL_MASK),
+            mods.contains(gdk::ModifierType::SHIFT_MASK),
+            mods.contains(gdk::ModifierType::ALT_MASK),
+        )
     }
 }
 

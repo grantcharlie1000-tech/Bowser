@@ -20,6 +20,11 @@ pub(super) struct Suggestions {
 }
 
 impl Browser {
+    pub(in crate::linux::browser) fn suggestions_visible(&self) -> bool {
+        self.controls
+            .get()
+            .is_some_and(|c| c.suggestions.current.get().is_some())
+    }
     fn suggestion_width(&self) -> i32 {
         (self.address_host.width() - 110).clamp(140, 624)
     }

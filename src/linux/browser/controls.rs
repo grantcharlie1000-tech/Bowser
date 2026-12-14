@@ -330,6 +330,7 @@ impl Browser {
                 w.hide_suggestions();
                 c.editing.set(false)
             }
+            w.sync_bookmark_bar();
             c.tabs.refresh(w.control_state(ChromeView::Tabs));
             c.toolbar.refresh(w.control_state(ChromeView::Toolbar));
             if switched {
@@ -348,6 +349,12 @@ impl Browser {
                 &[wire::set_text_full_json(&url, &url, select)],
             );
         }
+    }
+
+    pub(super) fn editing_text(&self) -> bool {
+        self.controls.get().is_some_and(|c| c.editing.get())
+            || gtk::prelude::GtkWindowExt::focus(&self.window)
+                .is_some_and(|f| f.is_ancestor(&self.address) || f.is_ancestor(&self.find))
     }
 
     pub(super) fn focus_controls(&self) -> bool {

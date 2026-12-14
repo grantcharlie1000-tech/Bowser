@@ -383,7 +383,10 @@ def desktop_test(root, base):
         subprocess.run([BROWSER, "--data-dir", data, base + "/other.html"], check=True, timeout=8)
         window(proc, "Agent other")
         key("ctrl+shift+k")
-        window(proc, "Quick Commands")
+        if NATIVE:
+            window(proc, "Quick Commands")
+        else:
+            accessible("Command palette")
         xdo("type", "--delay", "25", "cmd:settings")
         key("Return")
         window(proc, "Settings")

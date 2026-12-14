@@ -20,8 +20,7 @@ impl Browser {
                 let result = gio::spawn_blocking(move || {
                     let entries =
                         productivity::search_history_strict(&path, &query, history_model::LIMIT)?;
-                    let message =
-                        history::snapshot(&entries, &query, t.now, t.offset_secs);
+                    let message = history::snapshot(&entries, &query, t.now, t.offset_secs);
                     Ok::<_, std::io::Error>((entries, message))
                 })
                 .await;

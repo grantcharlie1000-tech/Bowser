@@ -372,3 +372,89 @@ impl Browser {
         Ok(())
     }
 }
+
+impl Browser {
+    pub(super) fn selection_note(self: &Rc<Self>, append: bool) {
+        let Some(view) = self.view() else { return };
+        let id = self.active();
+        let url = self.url();
+        glib::spawn_future_local(glib::clone!(
+            #[weak(rename_to=w)]
+            self,
+            async move {
+                let text = view
+                    .evaluate_javascript_future(
+                        "String(getSelection()||'').slice(0,16384)",
+                        Some("org.bowser.selection"),
+                        None,
+                    )
+                    .await
+                    .ok()
+                    .map(|v| v.to_str().to_string())
+                    .unwrap_or_default();
+                if id != w.active() || w.url() != url || w.view().as_ref() != Some(&view) {
+                    return;
+                }
+                if text.trim().is_empty() {
+                    if append {
+                        w.message("Select text on a page first.")
+                    } else {
+                        w.extract_text()
+                    }
+                    return;
+                }
+                let mut book = match w.book() {
+                    Ok(b) => b,
+                    Err(e) => return w.message(&e),
+                };
+                let (title, body) =
+                    notes_book::from_selection(&text, &view.title().unwrap_or_default());
+                let (secs, us) = clock();
+                if append && !book.notes.is_empty() {
+                    let pop = gtk::Popover::new();
+                    let list = gtk::Box::new(Vertical, 2);
+                    for note in book.ordered(book.sort) {
+                        let note_id = note.id;
+                        let button = gtk::Button::with_label(&note.title);
+                        button.connect_clicked(glib::clone!(
+                            #[weak]
+                            w,
+                            #[weak]
+                            pop,
+                            #[strong]
+                            text,
+                            move |_| {
+                                pop.popdown();
+                                let result = w.book().and_then(|mut b| {
+                                    b.append(note_id, &text).map_err(|e| e.to_string())?;
+                                    w.save_book(&b)
+                                });
+                                if let Err(e) = result {
+                                    w.message(&e)
+                                } else {
+                                    w.message("Selection added to note.")
+                                }
+                            }
+                        ));
+                        list.append(&button);
+                    }
+                    let scroll = panels::scroll(&list);
+                    scroll.set_size_request(300, 260);
+                    pop.set_child(Some(&scroll));
+                    w.popover(&pop);
+                } else {
+                    let source = if w.private(id) { "" } else { &url };
+                    let result = book
+                        .add(&title, &body, source, 0, secs, us)
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| w.save_book(&book));
+                    if let Err(e) = result {
+                        w.message(&e)
+                    } else {
+                        w.message("Selection saved to Notes.")
+                    }
+                }
+            }
+        ));
+    }
+}

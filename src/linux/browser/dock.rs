@@ -71,6 +71,13 @@ impl Browser {
             .filter(|(p, _)| *p == page)
             .map(|(_, v)| v.clone())
     }
+    pub(super) fn panel_focused(&self) -> bool {
+        self.dock
+            .current
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, v)| v.has_focus())
+    }
     pub(super) fn close_focused_panel(&self) -> bool {
         let focused = self
             .dock
@@ -125,6 +132,7 @@ impl Browser {
             "side-history" => "history",
             "bookmarks" => "bookmarks",
             "customize" => "customize",
+            "toolbar" => "toolbar",
             _ => return,
         };
         let toggle = self.dock_view(kind).is_some();
@@ -133,7 +141,11 @@ impl Browser {
             return;
         }
         let view = context.view(
-            assets::PANEL_START_URL,
+            if kind == "toolbar" {
+                assets::TOOLBAR_DIALOG_START_URL
+            } else {
+                assets::PANEL_START_URL
+            },
             glib::clone!(
                 #[weak(rename_to=w)]
                 self,
@@ -153,6 +165,7 @@ impl Browser {
                             match kind {
                                 "bookmarks" => w.redraw_bookmarks(""),
                                 "history" => w.dock_history(),
+                                "toolbar" => w.toolbar_panel(v, None),
                                 "customize" => w.redraw_customize(),
                                 _ => {}
                             }
@@ -162,6 +175,10 @@ impl Browser {
                             f,
                         } if f.a == "dismiss" => w.close_dock(),
                         Command::Escape => w.close_dock(),
+                        Command::Panel {
+                            kind: PanelType::Toolbar,
+                            f,
+                        } if kind == "toolbar" => w.toolbar_panel(v, Some(f)),
                         Command::Panel {
                             kind: PanelType::Bookmarks,
                             f,
@@ -188,6 +205,20 @@ impl Browser {
         view.grab_focus();
     }
 
+    fn toolbar_panel(self: &Rc<Self>, view: &WebView, fields: Option<PanelFields>) {
+        use crate::chrome_host::panels::toolbar;
+        if let Some(toolbar::Action::Set(text)) = fields.as_ref().and_then(toolbar::action_of) {
+            if let Err(e) = self.save_settings(|s| crate::toolbar_prefs::apply_assignment(s, &text))
+            {
+                self.message(&e)
+            }
+            self.refresh_settings();
+        }
+        if let Some(snapshot) = toolbar::snapshot_json(&self.shared.settings.borrow()) {
+            ui::send(view, &[snapshot])
+        }
+    }
+
     fn open_from_panel(self: &Rc<Self>, url: &str, new: bool) {
         if let Some(url) = engine::web_url(url) {
             if self.shared.settings.borrow().window.panel_auto_close {
@@ -199,7 +230,5 @@ impl Browser {
 }
 
 fn favicon(host: &str) -> Option<Vec<u8>> {
-    crate::favicon::load_favicon_bytes(host)
-        .ok()
-        .flatten()
+    crate::favicon::load_favicon_bytes(host).ok().flatten()
 }

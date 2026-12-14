@@ -80,7 +80,7 @@ impl Browser {
         }
         self.redraw_bookmarks("")
     }
-    fn mutate_bookmark(&self, action: Action) -> Result<(), String> {
+    pub(in crate::linux::browser) fn mutate_bookmark(&self, action: Action) -> Result<(), String> {
         let root = self.shared.profile.root();
         let mut store = BookmarkStore::load(root).map_err(|e| e.to_string())?;
         let removed = match action {

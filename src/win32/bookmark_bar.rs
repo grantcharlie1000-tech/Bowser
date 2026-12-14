@@ -27,7 +27,8 @@ use crate::{
     address_input::Options,
     address_settings::BarPosition,
     app::{App, AppRef},
-    bookmarks::{Bookmark, BookmarkKind, BookmarkStore},
+    bookmarks::{BookmarkKind, BookmarkStore},
+    chrome_host::address_page::{bar_items, other_button, pins_after},
     chrome_host::{
         self,
         address_page::{self, BarAction, BarGroup, BarItem},
@@ -35,7 +36,7 @@ use crate::{
         protocol::{Command, HoverRect, PanelType},
     },
     settings::BookmarksBar,
-    tab_groups::{self, DomainKey, TabGroupKey},
+    tab_groups::{self, TabGroupKey},
     tabs::TabId,
 };
 
@@ -291,20 +292,7 @@ fn pin_new_groups(owner: HWND, app: &AppRef, live: &[(String, Vec<TabId>)]) {
     }
 }
 
-/// --- wave-1 fixes --- "Pin new tab groups": the pinned list once the groups seen for the first time
-/// join it (at most 32), or `None` when the option is off or nothing new appeared.
-fn pins_after(enabled: bool, fresh: Vec<String>, pinned: &[String]) -> Option<Vec<String>> {
-    if !enabled || fresh.is_empty() {
-        return None;
-    }
-    let mut pinned = pinned.to_vec();
-    for domain in fresh {
-        if !pinned.contains(&domain) && pinned.len() < 32 {
-            pinned.push(domain);
-        }
-    }
-    Some(pinned)
-}
+
 
 fn save_pinned(app: &AppRef, pinned: &[String]) {
     let Ok(profile) = crate::profile::active() else { return };
@@ -319,31 +307,7 @@ fn save_pinned(app: &AppRef, pinned: &[String]) {
 }
 
 fn group_chips(app: &AppRef, live: &[(String, Vec<TabId>)]) -> Vec<BarGroup> {
-    let settings = App::settings(app);
-    if !settings.bookmarks_bar_tab_groups {
-        return Vec::new();
-    }
-    let prefs = App::tab_group_preferences(app);
-    let chip = |domain: &str, pinned: bool| {
-        let key = DomainKey::parse(domain);
-        BarGroup {
-            key: domain.to_owned(),
-            name: key
-                .as_ref()
-                .map(|key| prefs.name(key).map_or_else(|| crate::tab_organisation::suggested_name(key), str::to_owned))
-                .unwrap_or_else(|| domain.to_owned()),
-            pinned,
-            live: live.iter().any(|(live_domain, _)| live_domain == domain),
-            colour: key.as_ref().and_then(|key| prefs.colour(key)).map_or(-1, i32::from),
-        }
-    };
-    let mut chips: Vec<BarGroup> = settings.address.bar_groups.iter().map(|domain| chip(domain, true)).collect();
-    for (domain, _) in live {
-        if !settings.address.bar_groups.contains(domain) {
-            chips.push(chip(domain, false));
-        }
-    }
-    chips
+    address_page::group_chips(&App::settings(app), &App::tab_group_preferences(app), live)
 }
 
 /// The site's icon as a data URI that fits the bar (any cached icon, re-encoded small when needed);
@@ -366,20 +330,6 @@ pub(crate) fn icons_changed(owner: HWND, app: &AppRef) {
         rt.snapshot = None;
     });
     sync(owner, app);
-}
-
-/// What the bar lists: folder `folder`'s items, or the top level without "Other bookmarks" (which
-/// the bar shows at its far end instead).
-fn bar_items(store: &BookmarkStore, folder: u64) -> Vec<Bookmark> {
-    let parent = (folder != 0 && store.items().iter().any(|item| item.id == folder && matches!(item.kind, BookmarkKind::Folder))).then_some(folder);
-    store.children(parent).into_iter().filter(|item| parent.is_some() || !store.is_permanent(item.id)).cloned().collect()
-}
-
-/// "Other bookmarks" for the bar's far end: shown only beside the top level, while it holds anything.
-fn other_button(store: &BookmarkStore, folder: u64) -> Option<(u64, usize)> {
-    let showing_top = folder == 0 || !store.items().iter().any(|item| item.id == folder && matches!(item.kind, BookmarkKind::Folder));
-    let other = store.other().filter(|_| showing_top)?;
-    Some((other, store.children(Some(other)).len()))
 }
 
 fn snapshot_for(app: &AppRef, owner: HWND) -> Option<(String, BuiltFrom)> {

@@ -1,8 +1,15 @@
-//! Native menu and Quick Commands use the same actions and keyboard hints.
+//! Bowser menus, command palette and keyboard reference.
 use super::*;
 use crate::commands::{
+    behaviour::{self, LinkOpen, NotePick},
     palette::{self, Item},
-    store::{ResultType, Store},
+    store::ResultType,
+};
+
+use crate::{
+    chrome_host::{self as host, assets, command_palette as model, protocol::Command},
+    commands as registry,
+    linux::ui,
 };
 
 const MENU: &[(&str, &str, &str)] = &[
@@ -152,52 +159,116 @@ impl Browser {
         self.address.add_controller(focus);
     }
 
-    pub(super) fn commands(self: &Rc<Self>) {
+    fn command_data(&self, live: &registry::Live) -> model::PaletteData {
         let profile = &self.shared.profile;
-        let opts = Store::load(&profile.keybindings_file(), &profile.chains_file()).options;
-        let mut items = self.local_links();
-        let model = self.model.borrow();
-        for tab in model
-            .tabs
-            .iter()
-            .filter(|t| model.private.contains(&t.id) == self.private(self.active()))
+        let private = self.private(self.active());
+        let m = self.model.borrow();
+        let mut data = model::PaletteData {
+            tabs: m
+                .tabs
+                .iter()
+                .filter(|t| m.private.contains(&t.id) == private)
+                .map(|t| (t.id.0, t.title.clone(), t.url.clone().unwrap_or_default()))
+                .collect(),
+            workspaces: m
+                .spaces
+                .all()
+                .iter()
+                .map(|space| {
+                    (
+                        space.id().0,
+                        space.name().to_owned(),
+                        space
+                            .tabs()
+                            .iter()
+                            .filter(|id| m.private.contains(id) == private)
+                            .count(),
+                    )
+                })
+                .collect(),
+            commands: registry::palette_commands(live),
+            ..Default::default()
+        };
+        if !private && !profile.is_guest() {
+            data.closed = m
+                .closed
+                .iter()
+                .rev()
+                .map(|url| (String::new(), url.clone()))
+                .collect();
+            data.bookmarks = productivity::read_bookmarks(&profile.bookmarks_file());
+            let extras = crate::bookmark_extras::Extras::load(profile.root());
+            for mark in self.shared.bookmarks.borrow().items() {
+                if let crate::bookmarks::BookmarkKind::Link { url, .. } = &mark.kind {
+                    let nick = extras.nickname(mark.id);
+                    if !nick.is_empty() {
+                        data.nicknames.push((url.clone(), nick.to_owned()));
+                    }
+                }
+            }
+            if profile.history_enabled() {
+                data.history = productivity::read_history(&profile.history_file());
+            }
+            data.notes = productivity::read_note_list(&profile.notes_file())
+                .into_iter()
+                .map(|n| (n.id, n.title, n.body))
+                .collect();
+        }
+        data
+    }
+
+    fn run_result(self: &Rc<Self>, action: &str) {
+        let live = registry::live();
+        let options = &live.store.options;
+        if let Some(id) = action.strip_prefix("tab:").and_then(|s| s.parse().ok()) {
+            self.select(TabId(id))
+        } else if let Some(id) = action
+            .strip_prefix("workspace:")
+            .and_then(|s| s.parse().ok())
         {
-            items.push(Item {
-                kind: ResultType::Tab,
-                label: tab.title.clone(),
-                detail: tab.url.clone().unwrap_or_default(),
-                action: format!("tab:{}", tab.id.0),
-            });
+            self.model
+                .borrow_mut()
+                .switch(crate::workspaces::WorkspaceId(id));
+            self.switch();
+        } else if let Some(url) = action
+            .strip_prefix("url:")
+            .or_else(|| action.strip_prefix("reopen:"))
+            .and_then(engine::web_url)
+        {
+            self.open_link(
+                url,
+                behaviour::link_open(options, action) == Some(LinkOpen::NewTab),
+            );
+        } else if let Some(id) = action
+            .strip_prefix("note:")
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            if behaviour::note_pick(options) == NotePick::OpenPanel {
+                self.action("notes");
+            } else if let Ok(book) = self.book()
+                && let Some(n) = book.notes.iter().find(|n| n.id == id)
+            {
+                let text = if n.title.trim().is_empty() {
+                    n.body.clone()
+                } else {
+                    format!("{}\n{}", n.title, n.body)
+                };
+                self.window.clipboard().set_text(text.trim_end());
+            }
+        } else if let Some(text) = action.strip_prefix("copy:") {
+            self.window.clipboard().set_text(text)
+        } else {
+            self.dispatch(action);
         }
-        for space in model.spaces.all() {
-            items.push(Item {
-                kind: ResultType::Workspace,
-                label: space.name().into(),
-                detail: "Workspace".into(),
-                action: format!("space:{}", space.id().0),
-            });
+    }
+
+    pub(super) fn commands(self: &Rc<Self>) {
+        let live = registry::live();
+        if self.shared.ui.is_some() {
+            return self.palette(false);
         }
-        drop(model);
-        for &(label, action, hint) in MENU.iter().skip(1).chain(
-            [
-                ("New tab", "new", "Ctrl+T"),
-                ("Close tab", "close", "Ctrl+W"),
-                ("Bookmark this page", "bookmark", "Ctrl+D"),
-                ("Zoom in", "in", "Ctrl++"),
-                ("Zoom out", "out", "Ctrl+-"),
-                ("Reset zoom", "reset", "Ctrl+0"),
-                ("Fullscreen", "fullscreen", "F11"),
-                ("Developer tools", "inspect", "F12"),
-            ]
-            .iter(),
-        ) {
-            items.push(Item {
-                kind: ResultType::Command,
-                label: label.into(),
-                detail: hint.into(),
-                action: action.into(),
-            });
-        }
+        let items = self.command_data(&live).items();
+        let opts = live.store.options.clone();
         let dialog = gtk::Window::builder()
             .transient_for(&self.window)
             .modal(true)
@@ -233,30 +304,7 @@ impl Browser {
                         dialog,
                         move |_| {
                             dialog.close();
-                            let action = item.action.as_str();
-                            if let Some(id) =
-                                action.strip_prefix("tab:").and_then(|s| s.parse().ok())
-                            {
-                                w.select(TabId(id));
-                            } else if let Some(id) =
-                                action.strip_prefix("space:").and_then(|s| s.parse().ok())
-                            {
-                                w.model
-                                    .borrow_mut()
-                                    .switch(crate::workspaces::WorkspaceId(id));
-                                w.switch();
-                            } else if let Some(url) =
-                                action.strip_prefix("url:").and_then(engine::web_url)
-                            {
-                                if opts.palette_open_new_tab {
-                                    w.new_tab(false)
-                                }
-                                w.navigate(url);
-                            } else if let Some(text) = action.strip_prefix("copy:") {
-                                w.window.clipboard().set_text(text);
-                            } else {
-                                w.action(action)
-                            }
+                            w.run_result(&item.action);
                         }
                     ));
                     results.append(&button);
@@ -277,5 +325,163 @@ impl Browser {
         ));
         dialog.present();
         search.grab_focus();
+    }
+}
+
+// The page owns the last query while the user has "keep" on. Never reuse the
+// document in a private tab, or let an earlier pick address a different list.
+#[derive(Default)]
+pub(super) struct Palette {
+    cached: RefCell<Option<WebView>>,
+    token: Cell<u32>,
+    pending: RefCell<Option<Request>>,
+}
+struct Request {
+    json: String,
+    actions: Vec<String>,
+    keep: bool,
+}
+
+impl Palette {
+    pub(super) fn close(&self) {
+        if let Some(req) = self.pending.take()
+            && !req.keep
+        {
+            self.cached.take();
+        }
+    }
+}
+
+impl Browser {
+    pub(super) fn palette(self: &Rc<Self>, sheet: bool) {
+        let Some(context) = &self.shared.ui else {
+            return;
+        };
+        self.close_popup();
+        let live = registry::live();
+        let mut options = live.store.options.clone();
+        options.palette_keep_last &=
+            !self.private(self.active()) && !self.shared.profile.is_guest();
+        let rows = if sheet {
+            model::shortcuts_items(&live)
+        } else {
+            model::html_items_with_favicons(
+                &self.command_data(&live),
+                &options,
+                |id| self.icons.borrow().get(&TabId(id)).cloned(),
+                |host| {
+                    if self.private(self.active()) {
+                        None
+                    } else {
+                        crate::favicon::load_favicon_bytes(host).ok().flatten()
+                    }
+                },
+            )
+        };
+        let token = self.palette.token.get().wrapping_add(1);
+        self.palette.token.set(token);
+        let json = host::json::Json::object(|out| {
+            out.int("v", 1);
+            out.uint("tok", token.into());
+            out.string("kind", "palette");
+            out.string("t", "palette");
+            if sheet {
+                model::write_shortcuts(out, &rows, options.shortcuts_enabled);
+            } else {
+                model::write_palette(out, &rows, &options);
+            }
+        });
+        let actions = if sheet {
+            vec![]
+        } else {
+            rows.into_iter().map(|item| item.action).collect()
+        };
+        let keep = options.palette_keep_last;
+        self.palette.pending.replace(Some(Request {
+            json,
+            actions,
+            keep,
+        }));
+        let pop = self.popup_backdrop();
+        if !keep {
+            self.palette.cached.take();
+        }
+        let previous = self.palette.cached.take();
+        let loaded = previous.is_some();
+        let view = previous.unwrap_or_else(|| {
+            context.view(
+                assets::POPUP_START_URL,
+                glib::clone!(
+                    #[weak(rename_to=w)]
+                    self,
+                    move |view, cmd| {
+                        if !w
+                            .popup
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|pop| view.parent().as_ref() == Some(pop.upcast_ref()))
+                        {
+                            return;
+                        }
+                        let current = w.palette.token.get();
+                        match cmd {
+                            Command::Ready => w.send_palette(view),
+                            Command::PopupSize {
+                                tok,
+                                w: width,
+                                h: height,
+                                ..
+                            } if tok == current => {
+                                w.position_popup(
+                                    view,
+                                    (w.overlay.width() - i32::from(width)) / 2,
+                                    w.overlay.height() / 20,
+                                    i32::from(width),
+                                    i32::from(height),
+                                );
+                            }
+                            Command::PopupDismiss { tok } if tok == current => w.close_popup(),
+                            Command::PopupPick { tok, id } if tok == current => {
+                                let picked = w
+                                    .palette
+                                    .pending
+                                    .borrow()
+                                    .as_ref()
+                                    .and_then(|p| p.actions.get(id as usize))
+                                    .cloned();
+                                if let Some(action) = picked {
+                                    w.close_popup();
+                                    w.run_result(&action);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                ),
+            )
+        });
+        self.show_popup(
+            pop,
+            &view,
+            (self.overlay.width() - 560) / 2,
+            self.overlay.height() / 20,
+            560,
+            400,
+        );
+        if loaded {
+            self.send_palette(&view);
+        }
+    }
+
+    fn send_palette(&self, view: &WebView) {
+        if let Some(req) = self.palette.pending.borrow().as_ref() {
+            if req.keep {
+                self.palette.cached.replace(Some(view.clone()));
+            }
+            ui::send(
+                view,
+                &[self.view_state().theme_only().to_json(), req.json.clone()],
+            );
+        }
     }
 }

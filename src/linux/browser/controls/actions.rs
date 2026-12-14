@@ -54,7 +54,7 @@ impl Browser {
                 }
             }
             Command::Escape => self.action("escape"),
-            Command::Open(OpenTarget::Menu) => self.popover(&self.menu_popover()),
+            Command::Open(OpenTarget::Menu) => self.main_menu(),
             Command::Open(OpenTarget::Site) => self.site_info(),
             Command::Open(action) => self.action(match action {
                 OpenTarget::NewTab => "new",
@@ -73,13 +73,33 @@ impl Browser {
                     self.toolbar_address(action)
                 }
             }
-            Command::Tool { item, .. } => self.action(match item.as_str() {
-                "bookmark" => "bookmark",
-                "home" => "home",
-                "newtab" => "new",
-                "downloads" => "downloads",
-                _ => return,
-            }),
+            Command::Tool { bar, item, index } => {
+                let prefs = match (bar, kind) {
+                    (wire::ToolBar::Address, ChromeView::Toolbar) => {
+                        crate::toolbar_prefs::Bar::Address
+                    }
+                    (wire::ToolBar::Tabs, ChromeView::Tabs) => crate::toolbar_prefs::Bar::Tabs,
+                    _ => return,
+                };
+                if prefs
+                    .list(&self.shared.settings.borrow())
+                    .get(index as usize)
+                    != Some(&item)
+                {
+                    return;
+                }
+                if let Some(id) = crate::toolbar_prefs::command_of(&item) {
+                    self.dispatch(id)
+                } else {
+                    self.action(match item.as_str() {
+                        "bookmark" => "bookmark",
+                        "home" => "home",
+                        "newtab" => "new",
+                        "downloads" => "downloads",
+                        _ => return,
+                    })
+                }
+            }
             Command::DownloadsToggle { .. } => self.action("downloads"),
             Command::Caption(CaptionAction::ToggleMaximize) => {
                 if self.window.is_maximized() {
@@ -112,7 +132,7 @@ impl Browser {
                     }
                     TabAction::Menu => {
                         self.select(id);
-                        self.popover(&self.menu_popover())
+                        self.tab_menu(id)
                     }
                     TabAction::DoubleClick => {
                         if self.shared.settings.borrow().tabs.double_click
@@ -163,7 +183,7 @@ impl Browser {
                 self.change_setting(|s| s.sidebar_collapsed = !s.sidebar_collapsed)
             }
             Command::Side(SideAction::NewTab) => self.action("new"),
-            Command::ClosedTabs => self.action("undo"),
+            Command::ClosedTabs => self.closed_menu(),
             _ => {}
         }
     }

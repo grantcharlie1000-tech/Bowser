@@ -181,11 +181,14 @@ impl Browser {
                 );
             }
             Outcome::Failed(error) => Err(error),
-            Outcome::CheatSheet => return self.commands(),
-            Outcome::Test(_) => Err("Cannot test this chain.".into()),
+            Outcome::CheatSheet => return self.shortcut_sheet(),
+            Outcome::Test(chain) => self.run_chain(&chain),
         };
         match result {
-            Ok(()) => self.keys_settings(view, keys::Ack::Saved, "", None),
+            Ok(()) => {
+                self.refresh_controls();
+                self.keys_settings(view, keys::Ack::Saved, "", None)
+            }
             Err(error) => self.keys_settings(view, keys::Ack::Failed, &error, None),
         }
     }
@@ -264,6 +267,7 @@ impl Browser {
                     ui::send(view, &[wire::go_json(section)]);
                 }
                 Action::Privacy => self.privacy_dialog(),
+                Action::OpenToolbar => self.dock_panel("toolbar"),
                 Action::Refresh => self.settings_snapshot(view, Ack::None, ""),
                 Action::ThemeExport
                 | Action::ThemeImport

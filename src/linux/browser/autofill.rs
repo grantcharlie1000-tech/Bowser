@@ -113,6 +113,25 @@ impl Browser {
             && (!url.starts_with("https:") || view.tls_info().is_some_and(|(_, e)| e.is_empty()))
     }
 
+    pub(super) fn request_fill(self: &Rc<Self>) {
+        let id = self.active();
+        if let Some(origin) = crate::permissions::origin_of(&self.url())
+            && self.at_origin(id, &origin)
+        {
+            self.form_choices(
+                id,
+                origin,
+                FieldKind::CurrentPassword,
+                FieldRect {
+                    x: 30,
+                    y: 20,
+                    w: 200,
+                    h: 20,
+                },
+            );
+        }
+    }
+
     fn form_choices(self: &Rc<Self>, id: TabId, origin: String, kind: FieldKind, rect: FieldRect) {
         let source = origin.clone();
         glib::spawn_future_local(glib::clone!(

@@ -11614,24 +11614,7 @@ fn html_strip_options(hwnd: HWND, app: &AppRef) -> chrome_host::protocol::StripO
 }
 
 // --- toolbars and feeds (thread T13) ---
-/// The command buttons among `items`, with the names the registry gives them. A chain that was deleted
-/// since the button was placed, or a command that no longer exists, simply shows no button.
-fn tool_buttons(items: &[String]) -> Vec<chrome_host::protocol::ToolButton> {
-    if !items.iter().any(|item| crate::toolbar_prefs::command_of(item).is_some()) {
-        return Vec::new();
-    }
-    let live = crate::commands::live();
-    let entries = live.store.entries();
-    items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let id = crate::toolbar_prefs::command_of(item)?;
-            let entry = entries.iter().find(|entry| entry.id == id)?;
-            Some(chrome_host::protocol::ToolButton { item: item.clone(), label: entry.label.clone(), index: index as u8, glyph: crate::toolbar_prefs::command_glyph(id) })
-        })
-        .collect()
-}
+use crate::chrome_host::panels::toolbar::tool_buttons;
 
 /// What the toolbar page needs to lay out the address bar: its list, the command buttons' names, the room
 /// the always-there buttons at its end take, and how many feeds the page in front offers.

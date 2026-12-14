@@ -271,6 +271,37 @@ pub fn toolbar_command(f: &PanelFields) -> Option<ToolbarAction> {
 
 // ----- the bookmarks bar -----
 
+use crate::bookmarks::{Bookmark, BookmarkKind, BookmarkStore};
+
+/// What the bar lists: folder `folder`'s items, or the top level without "Other bookmarks" (which
+/// the bar shows at its far end instead).
+pub(crate) fn bar_items(store: &BookmarkStore, folder: u64) -> Vec<Bookmark> {
+    let parent = (folder != 0 && store.items().iter().any(|item| item.id == folder && matches!(item.kind, BookmarkKind::Folder))).then_some(folder);
+    store.children(parent).into_iter().filter(|item| parent.is_some() || !store.is_permanent(item.id)).cloned().collect()
+}
+
+/// "Other bookmarks" for the bar's far end: shown only beside the top level, while it holds anything.
+pub(crate) fn other_button(store: &BookmarkStore, folder: u64) -> Option<(u64, usize)> {
+    let showing_top = folder == 0 || !store.items().iter().any(|item| item.id == folder && matches!(item.kind, BookmarkKind::Folder));
+    let other = store.other().filter(|_| showing_top)?;
+    Some((other, store.children(Some(other)).len()))
+}
+
+/// --- wave-1 fixes --- "Pin new tab groups": the pinned list once the groups seen for the first time
+/// join it (at most 32), or `None` when the option is off or nothing new appeared.
+pub(crate) fn pins_after(enabled: bool, fresh: Vec<String>, pinned: &[String]) -> Option<Vec<String>> {
+    if !enabled || fresh.is_empty() {
+        return None;
+    }
+    let mut pinned = pinned.to_vec();
+    for domain in fresh {
+        if !pinned.contains(&domain) && pinned.len() < 32 {
+            pinned.push(domain);
+        }
+    }
+    Some(pinned)
+}
+
 /// One bookmark or folder on the bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarItem {
@@ -293,6 +324,35 @@ pub struct BarGroup {
     pub live: bool,
     /// Palette index of the group's colour, or -1 for the theme accent.
     pub colour: i32,
+}
+
+pub(crate) fn group_chips(
+    settings: &crate::settings::Settings, prefs: &crate::tab_groups::GroupPreferences, live: &[(String, Vec<crate::tabs::TabId>)],
+) -> Vec<BarGroup> {
+    use crate::tab_groups::DomainKey;
+    if !settings.bookmarks_bar_tab_groups {
+        return Vec::new();
+    }
+    let chip = |domain: &str, pinned: bool| {
+        let key = DomainKey::parse(domain);
+        BarGroup {
+            key: domain.to_owned(),
+            name: key
+                .as_ref()
+                .map(|key| prefs.name(key).map_or_else(|| crate::tab_organisation::suggested_name(key), str::to_owned))
+                .unwrap_or_else(|| domain.to_owned()),
+            pinned,
+            live: live.iter().any(|(live_domain, _)| live_domain == domain),
+            colour: key.as_ref().and_then(|key| prefs.colour(key)).map_or(-1, i32::from),
+        }
+    };
+    let mut chips: Vec<BarGroup> = settings.address.bar_groups.iter().map(|domain| chip(domain, true)).collect();
+    for (domain, _) in live {
+        if !settings.address.bar_groups.contains(domain) {
+            chips.push(chip(domain, false));
+        }
+    }
+    chips
 }
 
 /// Most items and chips the bar carries.

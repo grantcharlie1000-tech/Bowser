@@ -18,6 +18,7 @@ pub mod protocol;
 pub mod settings;
 pub mod history_page; // bowser://history (docs/design/history-page.md)
 pub mod downloads_page; // bowser://downloads (docs/design/downloads.md)
+pub(crate) mod command_palette;
 pub mod commands_page; // the settings page's Keyboard and Quick Commands sections (docs/commands.md)
 pub mod start_page; // the new-tab start page's wire (docs/design/start-page.md)
 #[cfg(windows)]

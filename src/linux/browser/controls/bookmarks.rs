@@ -12,6 +12,7 @@ impl Browser {
         }
         for w in self.shared.windows.borrow().iter() {
             w.pages.start.take();
+            w.bookmark_bar.invalidate();
             w.redraw_bookmarks("");
             w.refresh_controls()
         }
@@ -33,10 +34,13 @@ impl Browser {
     }
 
     pub(in crate::linux::browser) fn address_dialog(self: &Rc<Self>, qr: bool) {
+        self.bookmark_dialog(self.url(), qr);
+    }
+
+    pub(in crate::linux::browser) fn bookmark_dialog(self: &Rc<Self>, url: String, qr: bool) {
         let Some(context) = &self.shared.ui else {
             return;
         };
-        let url = self.url();
         if engine::web_url(&url).is_none() {
             return self.message("Open a website first.");
         }
