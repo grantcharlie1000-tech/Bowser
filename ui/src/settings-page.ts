@@ -271,6 +271,7 @@ interface Group { readonly root: HTMLElement; readonly heading: HTMLElement | nu
 
 export function startSettingsPage(root: HTMLElement): void {
   root.classList.add('sp-root');
+  if (LINUX) root.setAttribute('aria-busy', 'true');
   installTooltips(root);
   let snapshot: SettingsSnapshot | null = null;
   let draft: Draft | null = null;
@@ -2213,6 +2214,7 @@ export function startSettingsPage(root: HTMLElement): void {
 
   let wanted: SettingsSection | '' | null = null;
   const receive = (message: Inbound): void => {
+    if (LINUX && message.t === 'snap' && (message.p === 'settings' || message.p === 'store')) root.removeAttribute('aria-busy');
     if (message.t === 'state') {
       if (message.theme.focusBorder !== undefined) { themeAccentShown = message.theme.focusBorder; paintAccent(draft?.themeAccent ?? ''); }
       applyTheme(message.theme, message.solid, message.dark, message.fontScale, message.uiFont, message.density, message.compactMenus, message.look);

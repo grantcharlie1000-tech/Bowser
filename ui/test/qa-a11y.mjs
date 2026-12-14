@@ -117,3 +117,22 @@ for (const s of scenarios()) {
     }
   });
 }
+
+if (process.env.BOWSER_QA_PLATFORM === 'linux') {
+  test('Linux Settings waits for the profile before showing editable controls', { skip }, async () => {
+    const appearance = scenarios().find((s) => s.name === 'settings-appearance');
+    const messages = appearance.messages('light', 1280);
+    const pending = { ...appearance, messages: () => messages.filter((m) => m.t !== 'snap') };
+    const { page, context } = await openScenario(browser, server.origin, pending, { scheme: 'light' });
+    try {
+      const search = page.locator('.sp-search-input');
+      assert.equal(await search.count(), 1);
+      assert.equal(await search.isVisible(), false);
+      await page.evaluate((snap) => window.__qaDeliver(snap), messages.find((m) => m.p === 'settings'));
+      assert.ok(await search.isVisible());
+      assert.equal(await page.getByRole('radio', { name: 'Saved', exact: true }).getAttribute('aria-checked'), 'true');
+    } finally {
+      await context.close();
+    }
+  });
+}
