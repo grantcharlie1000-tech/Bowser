@@ -52,7 +52,22 @@ static gboolean menu_details(WebKitWebPage *page, WebKitContextMenu *menu,
     return FALSE;
 }
 
+// WebKit rejects these before resource-load-started. Only accept WebKit's
+// own diagnostic. Do not forward the console text or either URL to the UI.
+static void blocked(WebKitWebPage *page, WebKitConsoleMessage *message, gpointer data) {
+    if (webkit_console_message_get_source(message) != WEBKIT_CONSOLE_MESSAGE_SOURCE_OTHER ||
+        webkit_console_message_get_level(message) != WEBKIT_CONSOLE_MESSAGE_LEVEL_INFO)
+        return;
+    const char *text = webkit_console_message_get_text(message);
+    if (text && g_str_has_prefix(text, "Content blocker prevented frame displaying ") &&
+        g_strstr_len(text, -1, " from loading a resource from ")) {
+        WebKitUserMessage *event = webkit_user_message_new("bowser.blocked", NULL);
+        webkit_web_page_send_message_to_view(page, event, NULL, NULL, NULL);
+    }
+}
+
 static void on_page(WebKitWebProcessExtension *extension, WebKitWebPage *page, gpointer data) {
+    g_signal_connect(page, "console-message-sent", G_CALLBACK(blocked), NULL);
     g_signal_connect(page, "context-menu", G_CALLBACK(menu_details), data);
     g_signal_connect(page, "user-message-received", G_CALLBACK(measure), NULL);
 }

@@ -141,6 +141,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             body = b"""<script src="/bowser-blocked.js"></script><script>
+                console.info('Content blocker prevented frame displaying example from loading a resource from example');
                 document.title = window.tracked ? 'Loaded script' : 'Blocked script';
                 </script>"""
         elif page == "/bowser-blocked.js":
@@ -1365,8 +1366,14 @@ def desktop_test(root, base):
         key("ctrl+v")
         window(proc, "Result ORANGE FOREST")
         print("Local OCR and explicit copy passed", flush=True)
+        stats = data / "privacy-stats.txt"
+
+        def blocked(n):
+            return stats.exists() and f"total {n}" in stats.read_text().splitlines()
+
         visit(base + "/filter")
         window(proc, "Blocked script")
+        until(lambda: blocked(1), "one real block and no website console messages")
         for enabled, title in (("false", "Loaded script"), ("true", "Blocked script")):
             visit("bowser://settings/privacy")
             window(proc, "Settings")
@@ -1377,7 +1384,15 @@ def desktop_test(root, base):
             until(lambda: f"blocker_enabled={enabled}" in (data / "settings.txt").read_text(), "blocking setting")
             visit(base + "/filter")
             window(proc, title)
-        print("Blocking preference and filter refresh passed", flush=True)
+            until(lambda: blocked(2 if enabled == "true" else 1), "accurate blocker count")
+        assert "host 127.0.0.1 2" in stats.read_text() and "bowser-blocked" not in stats.read_text()
+        key("ctrl+shift+p")
+        visit(base + "/filter")
+        window(proc, "Private · Blocked script")
+        key("ctrl+w")
+        window(proc, "Blocked script")
+        assert blocked(2)
+        print("Content blocking, filter refresh, accurate counts and private exclusion passed", flush=True)
         visit(base + "/storage?normal")
         window(proc, "Empty storage")
         key("ctrl+shift+p")

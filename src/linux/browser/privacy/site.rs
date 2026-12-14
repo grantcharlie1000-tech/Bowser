@@ -15,42 +15,33 @@ impl Browser {
         if self.private(id) || self.shared.profile.is_guest() {
             return;
         }
-        view.connect_resource_load_started(glib::clone!(
+        view.connect_user_message_received(glib::clone!(
             #[weak(rename_to=w)]
             self,
-            move |view, resource, request| {
-                let Some(uri) = request.uri() else { return };
-                let Some(host) = view
-                    .uri()
-                    .as_deref()
-                    .and_then(engine::web_url)
-                    .and_then(|u| u.host_str().map(str::to_owned))
-                else {
-                    return;
-                };
-                if !w.shared.blocker.borrow().should_block(&uri, &host) {
-                    return;
+            #[upgrade_or]
+            false,
+            move |view, message| {
+                if message.name().as_deref() != Some("bowser.blocked")
+                    || w.views.borrow().get(&id) != Some(view)
+                {
+                    return false;
                 }
-                resource.connect_failed(glib::clone!(
-                    #[weak]
-                    w,
-                    #[weak]
-                    view,
-                    move |_, error| {
-                        if error.matches(webkit6::NetworkError::Cancelled)
-                            || w.views.borrow().get(&id) != Some(&view)
-                        {
-                            return;
-                        }
-                        w.shared
-                            .blocked
-                            .set(w.shared.blocked.get().saturating_add(1));
-                        *w.blocks.borrow_mut().entry(id).or_default() += 1;
-                        let mut stats = w.shared.stats.borrow_mut();
-                        stats.record_blocked(&crate::privacy_stats::today_utc(), &host);
-                        stats.save_in_background(&w.shared.profile.privacy_stats_file());
-                    }
-                ));
+                let Some(site) = view.uri().as_deref().and_then(engine::web_url) else {
+                    return true;
+                };
+                w.shared
+                    .blocked
+                    .set(w.shared.blocked.get().saturating_add(1));
+                let mut counts = w.blocks.borrow_mut();
+                let n = counts.entry(id).or_default();
+                *n = n.saturating_add(1);
+                let mut stats = w.shared.stats.borrow_mut();
+                stats.record_blocked(
+                    &crate::privacy_stats::today_utc(),
+                    site.host_str().unwrap_or_default(),
+                );
+                stats.save_in_background(&w.shared.profile.privacy_stats_file());
+                true
             }
         ));
     }
