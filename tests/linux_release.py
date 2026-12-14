@@ -44,6 +44,7 @@ class LinuxRelease(unittest.TestCase):
         self.asset = self.root / "bowser-linux-x86_64"
         self.asset.write_bytes(b"verified")
         self.url = "https://github.com/grantcharlie1000-tech/Bowser.git"
+        self.push_permission = "true"
         self.corrupt = False
         self.created = False
 
@@ -51,11 +52,13 @@ class LinuxRelease(unittest.TestCase):
             if args[:3] == ("git", "remote", "get-url"):
                 return self.url
             if args[:2] == ("gh", "api"):
-                return "true" if args[-1] == ".permissions.push" else TAG
+                return self.push_permission if args[-1] == ".permissions.push" else TAG
             return read(*args)
 
         def command(*args):
-            if args[:2] == ("git", "push"):
+            if args[0] == "git" and "push" in args:
+                self.assertEqual("credential.https://github.com.helper=!gh auth git-credential" in args,
+                                 self.url.startswith("https://"))
                 self.assertIn("--no-follow-tags", args)
                 return run(*args)
             self.assertEqual(args[:2], ("gh", "release"))
@@ -89,10 +92,18 @@ class LinuxRelease(unittest.TestCase):
         self.assertEqual(self.git("--git-dir", self.bare, "for-each-ref", "--format=%(refname)", "refs/heads"), BRANCH)
 
     def test_corrupt_download_keeps_preceding_pin(self):
+        self.url = "git@github.com:grantcharlie1000-tech/Bowser.git"
         self.corrupt = True
         with self.assertRaisesRegex(SystemExit, "Published file differs"):
             self.release()
         self.assertEqual(self.remote(BRANCH), self.source)
+
+    def test_read_only_access_stops_before_any_push(self):
+        self.push_permission = "false"
+        with self.assertRaisesRegex(SystemExit, "GitHub write access required"):
+            self.release()
+        self.assertFalse(self.created)
+        self.assertEqual(self.git("--git-dir", self.bare, "for-each-ref"), "")
 
     def test_wrong_repository_and_changed_pin_stop_before_push(self):
         self.url = "https://github.com/example/Bowser"

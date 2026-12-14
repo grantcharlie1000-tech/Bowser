@@ -96,8 +96,8 @@ def publish(tag, record, assets):
     pin = f"stable/{record.name}"
     require(read("git", "symbolic-ref", "HEAD") == ref, f"Switch to {BRANCH}")
     require(not read("git", "status", "--porcelain"), "The checkout has uncommitted changes")
-    require(read("git", "remote", "get-url", "--push", "--all", "origin").removesuffix(".git") in
-            {f"https://github.com/{REPO}", f"git@github.com:{REPO}"}, "Check the origin push URL")
+    origin = read("git", "remote", "get-url", "--push", "--all", "origin").removesuffix(".git")
+    require(origin in {f"https://github.com/{REPO}", f"git@github.com:{REPO}"}, "Check the origin push URL")
     source = read("git", "rev-parse", "--verify", tagref + "^{commit}")
     head = read("git", "rev-parse", "--verify", "HEAD")
     require(read("git", "rev-list", "--parents", "-1", head) == f"{head} {source}", "Tag the parent of the pin commit")
@@ -105,8 +105,13 @@ def publish(tag, record, assets):
     require(record.read_bytes() == (ROOT / pin).read_bytes(), "The committed pin differs from the verified build")
     expected = {asset.name: digest(asset) for asset in assets}
     require(read("gh", "api", "--hostname", "github.com", f"repos/{REPO}", "--jq", ".permissions.push") == "true", "GitHub write access required")
-    # No force updates. A push that would overwrite a remote change fails.
-    run("git", "push", "--no-follow-tags", "--atomic", "origin", f"{source}:{ref}", f"{tagref}:{tagref}")
+    # Use the account that passed the API check for these two HTTPS pushes.
+    # Leave the user's Git configuration and any SSH remote unchanged.
+    git = ["git"]
+    if origin.startswith("https://"):
+        git.extend(["-c", "credential.https://github.com.helper=",
+                    "-c", "credential.https://github.com.helper=!gh auth git-credential"])
+    run(*git, "push", "--no-follow-tags", "--atomic", "origin", f"{source}:{ref}", f"{tagref}:{tagref}")
     run("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--latest=false",
         "--title", f"Bowser for Linux {tag.removeprefix('linux-v')}",
         "--notes-file", ROOT / "packaging/linux/release-notes.md", *assets)
@@ -117,7 +122,7 @@ def publish(tag, record, assets):
         run("gh", "release", "download", tag, "--repo", REPO, "--dir", tmp)
         for name, sha256 in expected.items():
             require(digest(Path(tmp) / name) == sha256, f"Published file differs at {name}")
-    run("git", "push", "--no-follow-tags", "origin", f"{head}:{ref}")
+    run(*git, "push", "--no-follow-tags", "origin", f"{head}:{ref}")
 
 
 def main():
