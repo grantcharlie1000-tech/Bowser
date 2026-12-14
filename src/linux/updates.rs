@@ -1,4 +1,4 @@
-//! Installed Linux builds follow a separate HTTPS pin on the upstream main branch.
+//! Installed Linux builds follow a separate HTTPS pin on the linux-support branch.
 //! A verified update is private to this user. The package manager retains the base executable.
 use super::storage_dir;
 use crate::{performance::LaunchOptions, profile, update_version::Version};
@@ -242,11 +242,16 @@ impl Channel {
         .map_err(|e| e.to_string())
     }
 
-    fn stored(&self) -> Option<Pin> {
+    fn stored(&self, newer_only: bool) -> Option<Pin> {
         if !own_file(&self.dir) {
             return None;
         }
         let pin = Pin::parse(&read(&self.dir.join("release.json"), MAX_PIN)?)?;
+        // The version already running needs no offer or repeated binary
+        // reads when the user changes an unrelated setting.
+        if newer_only && pin.build <= current() {
+            return None;
+        }
         let data = read(&pin.path(&self.dir), pin.bytes)?;
         pin.verify(&data).then_some(pin)
     }
@@ -257,7 +262,7 @@ impl Channel {
     }
 
     fn ready(&self) -> Option<Pin> {
-        self.stored().filter(|pin| pin.build > current())
+        self.stored(true)
     }
 
     pub fn check(&self, automatic: bool) -> Result<Status, String> {
@@ -289,11 +294,12 @@ impl Channel {
             return Ok(Status::Skipped);
         }
         write(&stamp, now.to_string().as_bytes(), 0o600).map_err(|e| e.to_string())?;
-        let url =
-            format!("https://raw.githubusercontent.com/{REPOSITORY}/main/stable/linux-{ARCH}.json");
+        let url = format!(
+            "https://raw.githubusercontent.com/{REPOSITORY}/linux-support/stable/linux-{ARCH}.json"
+        );
         let manifest = download(&url, MAX_PIN)?;
         let pin = Pin::parse(&manifest).ok_or("Invalid Linux release information.")?;
-        let previous = self.stored();
+        let previous = self.stored(false);
         if let Some(existing) = &previous
             && existing.build > current()
             && existing.build >= pin.build
@@ -406,6 +412,12 @@ mod tests {
         let fetch = |url: &str, _| {
             calls.set(calls.get() + 1);
             if url.ends_with(".json") {
+                assert_eq!(
+                    url,
+                    format!(
+                        "https://raw.githubusercontent.com/{REPOSITORY}/linux-support/stable/linux-{ARCH}.json"
+                    )
+                );
                 return Ok(pin.to_string().into_bytes());
             }
             assert_eq!(

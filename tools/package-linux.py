@@ -62,8 +62,8 @@ Architecture: {deb_arch}
 Section: web
 Priority: optional
 Maintainer: Local build <local@localhost>
-Depends: libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1, libgtk-4-1, libglib2.0-0t64, libpango-1.0-0, libgcc-s1, libc6 (>= 2.39), ca-certificates, curl, coreutils, tesseract-ocr, tesseract-ocr-eng
-Recommends: gstreamer1.0-plugins-good
+Depends: libwebkitgtk-6.0-4 (>= 2.42), libjavascriptcoregtk-6.0-1, libgtk-4-1, libglib2.0-0t64, libpango-1.0-0, libgdk-pixbuf-2.0-0, libcairo2, libgraphene-1.0-0, libsoup-3.0-0, libgcc-s1, libc6 (>= 2.39), ca-certificates, curl, coreutils, tesseract-ocr, tesseract-ocr-eng, libsecret-tools
+Recommends: gnome-keyring, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Homepage: https://github.com/{REPOSITORY}
 Description: Bowser experimental web browser
  Native Linux build with GTK 4, WebKitGTK and the Bowser local agent.

@@ -343,7 +343,28 @@ def update_test(root, base):
     version = subprocess.check_output([BROWSER, "--version"], text=True).split()[1]
     pin = dict(repository="grantcharlie1000-tech/Bowser", version=version, revision=4294967295,
                platform="linux-" + platform.machine(), bytes=len(data), sha256=digest)
-    (updates / "release.json").write_text(json.dumps(pin))
+    manifest = updates / "release.json"
+    if not NATIVE:
+        with start(base + "/page.html", binary=installed, env=env) as proc:
+            window(proc, "Agent fixture")
+            subprocess.run([installed, "--new-window", base + "/other.html"], env=env,
+                           check=True, timeout=10)
+            window(proc, "Agent other")
+            manifest.write_text(json.dumps(pin))
+            window(proc, "Agent fixture")
+            key("ctrl+t")
+            visit("bowser://settings/updates")
+            xdo("windowraise", window(proc, "Settings"))
+            accessible("Restart to update")
+            time.sleep(0.7)
+            press_control("Restart to update")
+            until(lambda: Path(f"/proc/{proc.pid}/exe").resolve() == staged, "staged update after restart")
+            window(proc, "Agent other")
+            key("ctrl+shift+w")
+            window(proc, "Bowser")
+            key("ctrl+shift+w")
+    else:
+        manifest.write_text(json.dumps(pin))
 
     def check(expected, *args):
         with start(*args, base + "/page.html", binary=installed, env=env) as proc:
