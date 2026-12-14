@@ -6,6 +6,7 @@ mod engine;
 pub(crate) mod fetch;
 mod model;
 mod page_memory;
+mod restore;
 mod ui;
 pub(crate) mod updates;
 
@@ -84,7 +85,10 @@ pub fn run(options: LaunchOptions) -> Result<(), String> {
     let _temporary = prepare(&options)?;
     let trace = diagnostics::Log::new(&options)
         .map_err(|e| format!("Cannot create the Linux timing log: {e}"))?;
-    updates::activate(&options);
+    let cookies = restore::take().map_err(|e| format!("Cannot open backup data: {e}"))?;
+    if cookies.is_none() {
+        updates::activate(&options);
+    }
     gtk::init().map_err(|e| format!("Cannot open the GTK display. Start Bowser from a graphical session or use xvfb-run. {e}"))?;
     let root = profile::app_data_dir().ok_or("Cannot find the data directory")?;
     if options.agent {
@@ -94,7 +98,7 @@ pub fn run(options: LaunchOptions) -> Result<(), String> {
         )?;
         return agent_host::serve(&root, addr);
     }
-    let result = browser::run(&root, options, trace.clone());
+    let result = browser::run(&root, options, trace.clone(), cookies);
     trace
         .finish()
         .map_err(|e| format!("Cannot save Linux timing log: {e}"))?;

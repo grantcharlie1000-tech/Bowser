@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    backup::{self, CookieRecord, store},
+    backup::{self, store},
+    linux::restore,
     theme_custom,
 };
 use std::path::PathBuf;
-use webkit6::soup::{Cookie, SameSitePolicy};
 
 impl Browser {
     pub(super) fn settings_file(self: &Rc<Self>, view: &WebView, action: Action) {
@@ -111,7 +111,10 @@ impl Browser {
                     .all_cookies_future()
                     .await
                     .map_err(|e| e.to_string())?;
-                let cookies = cookies.into_iter().filter_map(cookie_record).collect();
+                let cookies = cookies
+                    .into_iter()
+                    .filter_map(restore::cookie_record)
+                    .collect();
                 let root = profile.root().to_owned();
                 let summary = gio::spawn_blocking(move || {
                     productivity::flush_pending_history();
@@ -159,22 +162,17 @@ impl Browser {
                     .network
                     .cookie_manager()
                     .ok_or("Cannot access cookies.")?;
-                let mut count = 0;
-                if let Some(data) = entries.iter().find(|e| e.name == backup::COOKIES_ENTRY) {
-                    for cookie in backup::decode_cookies(&data.data)
-                        .into_iter()
-                        .filter_map(restore_cookie)
-                    {
-                        if manager.add_cookie_future(&cookie).await.is_ok() {
-                            count += 1
-                        }
-                    }
-                }
+                let (count, session) =
+                    match entries.iter().find(|e| e.name == backup::COOKIES_ENTRY) {
+                        Some(data) => restore::import(&manager, &data.data).await?,
+                        None => (0, None),
+                    };
                 let root = profile.root().to_owned();
                 let summary =
                     gio::spawn_blocking(move || store::restore_rest(&root, &entries, count))
                         .await
                         .map_err(|_| "Restore stopped.")??;
+                self.shared.session_import.replace(session);
                 self.restart(&app);
                 Ok(format!(
                     "Restored {} passwords and {count} cookies. Restarting Bowser to restore {} files.",
@@ -184,45 +182,4 @@ impl Browser {
             _ => Err("Backups need a regular profile.".into()),
         }
     }
-}
-
-fn cookie_record(mut c: Cookie) -> Option<CookieRecord> {
-    let expires = c.expires();
-    Some(CookieRecord {
-        name: c.name()?.to_string(),
-        value: c.value()?.to_string(),
-        domain: c.domain()?.to_string(),
-        path: c.path()?.to_string(),
-        expires: expires.as_ref().map_or(-1., |d| d.to_unix() as f64),
-        http_only: c.is_http_only(),
-        secure: c.is_secure(),
-        same_site: match c.same_site_policy() {
-            SameSitePolicy::None => 0,
-            SameSitePolicy::Strict => 2,
-            _ => 1,
-        },
-        session: expires.is_none(),
-    })
-}
-
-fn restore_cookie(r: CookieRecord) -> Option<Cookie> {
-    if !backup::cookie_alive(&r, store::now_secs() as f64)
-        || [&r.name, &r.value, &r.domain, &r.path]
-            .iter()
-            .any(|s| s.chars().any(char::is_control))
-    {
-        return None;
-    }
-    let mut c = Cookie::new(&r.name, &r.value, &r.domain, &r.path, -1);
-    if !r.session {
-        c.set_expires(&glib::DateTime::from_unix_utc(r.expires as i64).ok()?)
-    }
-    c.set_secure(r.secure);
-    c.set_http_only(r.http_only);
-    c.set_same_site_policy(match r.same_site {
-        0 => SameSitePolicy::None,
-        2 => SameSitePolicy::Strict,
-        _ => SameSitePolicy::Lax,
-    });
-    Some(c)
 }

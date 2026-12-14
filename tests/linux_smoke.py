@@ -99,9 +99,15 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             if "?" in self.path:
                 self.send_header("Set-Cookie", "test=BackupCookie; Path=/; Max-Age=3600; SameSite=Lax")
+                if "session" in self.path:
+                    self.send_header("Set-Cookie", "temporary=SessionOnlyCookie; Path=/; HttpOnly; SameSite=Lax")
                 body = b"<title>Cookie stored</title>"
             else:
-                body = b"<script>document.title=document.cookie.includes('test=BackupCookie')?'Cookie restored':'Missing cookie'</script>"
+                cookies = self.headers.get("Cookie", "")
+                label = "Cookie restored" if "test=BackupCookie" in cookies else "Missing cookie"
+                if "temporary=SessionOnlyCookie" in cookies:
+                    label += " with session"
+                body = f"<title>{label}</title>".encode()
         elif page == "/login":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -731,7 +737,7 @@ def backup_round_trip(home, data, base, env):
         time.sleep(0.7)
         key("Return")
 
-    with start("--data-dir", data, base + "/cookie?set", env=env) as proc:
+    with start("--data-dir", data, base + "/cookie?set&session", env=env) as proc:
         window(proc, "Cookie stored")
         controls(proc)
         for label in ("Password", "Repeat password"):
@@ -743,7 +749,7 @@ def backup_round_trip(home, data, base, env):
         until(lambda: backup.exists() and backup.stat().st_size > 100, "encrypted export")
         cipher = backup.read_bytes()
         assert cipher.startswith(b"BWSRBAK1")
-        for value in (password.encode(), b"BowserTest", b"SyntheticSecretForFixture", b"BackupCookie"):
+        for value in (password.encode(), b"BowserTest", b"SyntheticSecretForFixture", b"BackupCookie", b"SessionOnlyCookie"):
             assert value not in cipher
         key("ctrl+shift+w")
 
@@ -770,9 +776,13 @@ def backup_round_trip(home, data, base, env):
         window(proc, "Bowser")
         time.sleep(1.5)
         visit(base + "/cookie")
-        window(proc, "Cookie restored")
+        window(proc, "Cookie restored with session")
         key("ctrl+shift+w")
-    print("Encrypted backup, named profile restart, password import and cookie restore passed", flush=True)
+    with start("--data-dir", root, "--profile", "Test", base + "/cookie", env=env) as proc:
+        wid = window(proc, "Cookie restored")
+        assert "with session" not in xdo("getwindowname", wid)
+        key("ctrl+shift+w")
+    print("Encrypted backup, named profile restart, password import and cookie lifetimes passed", flush=True)
 
 
 def vault_test(root, base):

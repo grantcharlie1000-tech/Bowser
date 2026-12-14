@@ -88,6 +88,7 @@ struct Shared {
     checking: Cell<bool>,
     check_result: Cell<&'static str>,
     restart: Cell<bool>,
+    session_import: Cell<Option<std::fs::File>>,
     active_downloads: RefCell<HashMap<u64, webkit6::Download>>,
     paused: RefCell<HashMap<u64, downloads::Paused>>,
     filters: RefCell<crate::blocker::webkit::Filters>,
@@ -103,7 +104,13 @@ struct Shared {
     _lock: std::fs::File,
 }
 
-pub(super) fn run(root: &Path, options: LaunchOptions, trace: Log) -> Result<(), String> {
+pub(super) fn run(
+    root: &Path,
+    options: LaunchOptions,
+    trace: Log,
+    cookies: Option<std::fs::File>,
+) -> Result<(), String> {
+    let cookies = Cell::new(cookies);
     let dev = options.dev;
     let _ = profile::sweep_stale_guests(root);
     let profile = if options.guest {
@@ -163,8 +170,13 @@ pub(super) fn run(root: &Path, options: LaunchOptions, trace: Log) -> Result<(),
             .collect::<Vec<_>>();
         let result = (|| -> Result<(), String> {
             if data.get().is_none() {
-                let shared =
-                    Shared::new(profile.clone(), channel.clone(), &options, trace.clone())?;
+                let shared = Shared::new(
+                    profile.clone(),
+                    channel.clone(),
+                    &options,
+                    trace.clone(),
+                    cookies.take(),
+                )?;
                 let _ = data.set(shared);
             }
             let shared = data.get().unwrap();
@@ -238,6 +250,9 @@ pub(super) fn run(root: &Path, options: LaunchOptions, trace: Log) -> Result<(),
             .get()
             .and_then(|s| profile::profile_command(&s.profile, false, []))
             .ok_or("Cannot find Bowser to restart it.")?;
+        if let Some(file) = state.get().and_then(|s| s.session_import.take()) {
+            command.stdin(file);
+        }
         if dev {
             command.arg("--dev");
         }
@@ -256,6 +271,7 @@ impl Shared {
         channel: Option<super::updates::Channel>,
         options: &LaunchOptions,
         trace: Log,
+        cookies: Option<std::fs::File>,
     ) -> Result<Rc<Self>, String> {
         let lock = std::fs::File::open(profile.root()).map_err(|e| e.to_string())?;
         fs2::FileExt::try_lock_exclusive(&lock)
@@ -267,10 +283,15 @@ impl Shared {
                 profile.listed_name(),
             );
         }
-        if !profile.is_guest() {
-            crate::backup::apply_pending_restore(profile.root(), crate::backup::store::now_secs())
-                .map_err(|e| format!("Cannot restore the backup: {e}"))?;
-        }
+        let restored = !profile.is_guest()
+            && matches!(
+                crate::backup::apply_pending_restore(
+                    profile.root(),
+                    crate::backup::store::now_secs()
+                )
+                .map_err(|e| format!("Cannot restore the backup: {e}"))?,
+                crate::backup::Applied::Restored(_)
+            );
         let mut settings = Settings::load(&profile.settings_file());
         if let Some(level) = options.benchmark_tracking_prevention {
             use crate::performance::TrackingPreventionLevel;
@@ -291,6 +312,12 @@ impl Shared {
         );
         let storage = options.user_data_dir.as_deref().unwrap_or(profile.root());
         let network = engine::session((!profile.is_guest()).then_some(storage))?;
+        if restored && let Some(file) = cookies {
+            super::restore::finish(
+                network.cookie_manager().ok_or("Cannot access cookies.")?,
+                file,
+            )?;
+        }
         trace.event("engine_ready");
         let mut blocker =
             crate::blocker::BlockerState::load(profile.root(), &settings.blocker_allow);
@@ -363,6 +390,7 @@ impl Shared {
             checking: Cell::new(false),
             check_result: Cell::new("none"),
             restart: Cell::new(false),
+            session_import: Cell::default(),
             windows: RefCell::new(vec![]),
             _lock: lock,
         });
