@@ -49,6 +49,7 @@ pub(crate) struct Package {
     pub manifest: Manifest,
     pub config: String,
     pub storage: bool,
+    pub hosts: Vec<String>,
     pub scripts: Vec<Script>,
     pub background: Option<Background>,
     pub action: bool,
@@ -254,20 +255,25 @@ impl Package {
         if let Some(permission) = manifest
             .permissions
             .iter()
-            .find(|p| p.as_str() != "storage")
+            .find(|p| !matches!(p.as_str(), "storage" | "tabs" | "activeTab" | "scripting"))
         {
             return Err(format!(
                 "Linux Bowser cannot grant the {permission} permission."
             ));
         }
-        if !manifest.host_permissions.is_empty()
-            || !manifest.optional_permissions.is_empty()
+        if !manifest.optional_permissions.is_empty()
             || !manifest.optional_host_permissions.is_empty()
         {
-            return Err(
-                "Linux Bowser supports website access declared in content script matches only."
-                    .into(),
-            );
+            return Err("Linux Bowser cannot grant optional permissions.".into());
+        }
+        let hosts = patterns(&manifest.host_permissions)?;
+        // Chrome host permissions cover the entire host. Never silently
+        // expand a narrower path in the review dialog.
+        if hosts
+            .iter()
+            .any(|s| !s.ends_with("/*") || s.matches('/').count() != 3)
+        {
+            return Err("Host permissions must cover the whole host with /*.".into());
         }
         if !store_review_fits(&manifest) {
             return Err("Extension declarations are too large to review.".into());
@@ -338,6 +344,9 @@ impl Package {
                 Some(json::Value::Object(_))
             );
         if popup.is_none() && options.is_none() && background.is_none() {
+            if !hosts.is_empty() || manifest.permissions.iter().any(|p| p != "storage") {
+                return Err("A content script cannot use privileged extension APIs.".into());
+            }
             if scripts.is_empty() {
                 return Err(
                     "This extension has no supported content scripts, popup or options page."
@@ -365,6 +374,7 @@ impl Package {
             manifest,
             config,
             storage,
+            hosts,
             scripts,
             background,
             action,
@@ -373,6 +383,50 @@ impl Package {
             files,
         })
     }
+    pub fn permits(&self, name: &str) -> bool {
+        self.manifest.permissions.iter().any(|p| p == name)
+    }
+
+    pub fn grants_host(&self, url: &url::Url) -> bool {
+        let Some(host) = url.host_str() else {
+            return false;
+        };
+        self.hosts.iter().any(|pattern| {
+            let Some((scheme, rest)) = pattern.split_once("://") else {
+                return false;
+            };
+            let Some(grant) = rest.strip_suffix("/*") else {
+                return false;
+            };
+            url.scheme() == scheme
+                && (grant == "*"
+                    || host.eq_ignore_ascii_case(grant)
+                    || grant.strip_prefix("*.").is_some_and(|domain| {
+                        host.ends_with(&format!(".{}", domain.to_ascii_lowercase()))
+                    }))
+        })
+    }
+
+    pub fn injection(&self, paths: &[Value]) -> Result<String, String> {
+        if !self.permits("scripting") || paths.is_empty() || paths.len() > MAX_DECLARATIONS {
+            return Err("Expected approved extension scripts.".into());
+        }
+        let mut code = String::new();
+        for path in paths {
+            let name = path
+                .as_str()
+                .filter(|p| p.ends_with(".js"))
+                .ok_or("Expected a script path.")?;
+            let file = text(&self.files, name)?;
+            if code.len() + file.len() > MAX_INJECTED_BYTES {
+                return Err("Injected scripts exceed the size limit.".into());
+            }
+            code.push_str(file);
+            code.push_str("\n;\n");
+        }
+        Ok(code)
+    }
+
     pub fn has_button(&self) -> bool {
         self.popup.is_some() || self.action
     }
@@ -400,6 +454,7 @@ pub(crate) fn asset_type(path: &str) -> Option<&'static str> {
         "css" => "text/css",
         "js" | "mjs" => "text/javascript",
         "json" => "application/json",
+        "srl" | "txt" => "text/plain",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "webp" => "image/webp",

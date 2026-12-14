@@ -399,6 +399,7 @@ impl Shared {
             windows: RefCell::new(vec![]),
             _lock: lock,
         });
+        let _ = shared.extensions.profile.set(Rc::downgrade(&shared));
         shared.extensions.start_backgrounds(None);
         shared.update_downloads();
         shared.connect_downloads(&shared.network, None);
@@ -796,6 +797,9 @@ impl Browser {
             move |_, key, _, state| w.key(key, state)
         ));
         self.window.add_controller(keys);
+        let extensions = self.shared.extensions.clone();
+        self.window
+            .connect_is_active_notify(move |window| extensions.focus(window));
         self.window.connect_close_request(glib::clone!(
             #[weak(rename_to=w)]
             self,
@@ -821,6 +825,7 @@ impl Browser {
                     .windows
                     .borrow_mut()
                     .retain(|other| !Rc::ptr_eq(other, &w));
+                w.shared.extensions.tabs_changed();
                 // Keep the main session lock and save the last window that stays open.
                 if w.primary.get()
                     && let Some(next) = w.shared.windows.borrow().first()
@@ -945,6 +950,7 @@ impl Browser {
     }
 
     fn changed(self: &Rc<Self>) {
+        self.shared.extensions.tabs_changed();
         self.refresh_controls();
         if self.writer.borrow().is_none() || self.dirty.replace(true) {
             return;
@@ -1168,6 +1174,7 @@ impl Browser {
     }
 
     fn update(&self, id: TabId, force: bool) {
+        self.shared.extensions.tabs_changed();
         self.refresh_controls();
         let model = self.model.borrow();
         let Some(tab) = model.tabs.get(id) else {

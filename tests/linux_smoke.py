@@ -539,7 +539,8 @@ def extension_test(root, base):
     source.mkdir()
     manifest = {
         "name": "Page counter", "version": "1.0", "manifest_version": 3,
-        "permissions": ["storage"], "action": {"default_popup": "popup.html"},
+        "permissions": ["storage", "scripting"], "action": {"default_popup": "popup.html"},
+        "host_permissions": ["http://127.0.0.1/*"],
         "options_ui": {"page": "settings.html"},
         "background": {"service_worker": "worker.js", "type": "module"},
         "content_scripts": [{
@@ -556,7 +557,24 @@ def extension_test(root, base):
         chrome.runtime.onMessage.addListener((request, sender, answer) => {
             if (sender.id !== chrome.runtime.id) throw new Error("Wrong extension");
             if (request === "visit" && sender.url.startsWith("http://127.0.0.1:")) {
-                return nextVisit();
+                return (async () => {
+                    const tab = await chrome.tabs.get(sender.tab.id);
+                    if (tab.url !== sender.url || sender.frameId !== 0 || tab.incognito) throw Error('tab');
+                    const tabs = await chrome.tabs.query({active: true, lastFocusedWindow: true});
+                    if (tabs.length !== 1 || tabs[0].id !== tab.id) throw Error('focus');
+                    const target = {tabId: tab.id, frameIds:[0]};
+                    const scripts = {target, files:['inject.js']};
+                    for (const denied of [{...scripts, world:'MAIN'}, {target, files:['../inject.js']}]) {
+                        let blocked = false;
+                        try { await chrome.scripting.executeScript(denied); } catch { blocked = true; }
+                        if (!blocked) throw Error('unsafe script');
+                    }
+                    await chrome.scripting.executeScript(scripts);
+                    if (await chrome.tabs.sendMessage(tab.id, 'check', {frameId:0}) !== 'injected') {
+                        throw Error('missing script');
+                    }
+                    return nextVisit();
+                })();
             }
             if (request === "read" && sender.url === chrome.runtime.getURL("popup.html")) {
                 chrome.storage.local.get({count: 0}, answer);
@@ -571,8 +589,14 @@ def extension_test(root, base):
             return {count};
         }
     """)
+    (source / "inject.js").write_text("""
+        chrome.runtime.onMessage.addListener((message, sender, reply) => {
+            if (message === 'check') reply('injected');
+        });
+    """)
     (source / "page.js").write_text("""
         (async () => {
+            if (chrome.tabs || chrome.scripting) return;
             const changed = new Promise(resolve => {
                 chrome.storage.onChanged.addListener((changes, area) => {
                     if (area === "local" && changes.count) resolve(changes.count.newValue);
@@ -665,7 +689,7 @@ def extension_test(root, base):
         until(lambda: not json.loads(catalog.read_text())["installed"], "extension removal")
         assert not list(data.glob("storage-ext-*.json"))
         key("ctrl+shift+w")
-    print("Extension review, website scopes, private tabs, storage, popup, restart and removal passed", flush=True)
+    print("Extension review, scopes, private tabs, workers, tab messaging, injection, storage and removal passed", flush=True)
 
 
 def privacy_test(root, base):

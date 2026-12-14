@@ -14,9 +14,12 @@ mod events;
 mod install;
 mod page;
 mod review;
+mod tabs;
 pub(super) use review::Review;
 
 pub(super) struct Runtime {
+    pub(super) profile: OnceCell<std::rc::Weak<Shared>>,
+    tabs: tabs::State,
     catalog: RefCell<Catalog>,
     backgrounds: RefCell<HashMap<String, WebView>>,
     observers: RefCell<Vec<events::Observer>>,
@@ -49,6 +52,8 @@ fn bootstrap(package: &Package, page: bool, handler: &str) -> String {
 impl Runtime {
     pub(super) fn new(profile: &Profile) -> Rc<Self> {
         Rc::new(Self {
+            profile: OnceCell::new(),
+            tabs: tabs::State::default(),
             catalog: RefCell::new(Catalog::open(profile.root(), profile.is_guest())),
             backgrounds: RefCell::default(),
             observers: RefCell::default(),
@@ -61,6 +66,23 @@ impl Runtime {
         for p in self.catalog.borrow().active() {
             let world = format!("org.bowser.extension.{}", p.id);
             self.bind(manager, view, p, Some(&world));
+            if p.permits("scripting") {
+                let hosts = if p.permits("activeTab") {
+                    vec!["http://*/*", "https://*/*"]
+                } else {
+                    p.hosts.iter().map(String::as_str).collect()
+                };
+                if !hosts.is_empty() {
+                    manager.add_script(&UserScript::for_world(
+                        &bootstrap(p, false, "undefined"),
+                        Frames::TopFrame,
+                        When::Start,
+                        &world,
+                        &hosts,
+                        &[],
+                    ));
+                }
+            }
             for rule in &p.scripts {
                 if rule.js.is_empty() {
                     continue;
@@ -116,6 +138,7 @@ impl Runtime {
     }
 
     fn close_pages(&self, id: &str) {
+        self.tabs.forget(id);
         self.backgrounds.borrow_mut().remove(id);
         self.observers.borrow_mut().retain(|o| o.id != id);
         self.windows.borrow_mut().retain(|(owner, weak)| {
@@ -152,7 +175,8 @@ impl Browser {
             .cloned()
             .collect::<Vec<_>>();
         let open = |w: &Rc<Self>, id: &str| {
-            if w.shared.extensions.click(id) {
+            let tab = w.shared.extensions.clicked_tab(id, w.window.id());
+            if w.shared.extensions.click(id, tab) {
                 return;
             }
             if let Err(error) = w.extension_page(id, false) {
@@ -184,6 +208,7 @@ impl Browser {
     }
 
     fn changed_extensions(&self, sender: &WebView, ack: wire::Ack) {
+        self.shared.extensions.tabs_changed();
         for w in self.shared.windows.borrow().iter() {
             for (&id, view) in w.views.borrow().iter() {
                 if !w.private(id)

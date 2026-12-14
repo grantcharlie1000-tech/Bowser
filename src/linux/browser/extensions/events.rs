@@ -5,7 +5,7 @@ use extensions::Background;
 use serde_json::{Value, json};
 use webkit6::javascriptcore;
 
-const LIMIT: usize = 1024 * 1024;
+pub(super) const LIMIT: usize = 1024 * 1024;
 const UNAVAILABLE: &str = "Extension is unavailable.";
 
 pub(super) struct Observer {
@@ -14,7 +14,7 @@ pub(super) struct Observer {
     world: Option<String>,
 }
 
-async fn dispatch(
+pub(super) async fn dispatch(
     view: &WebView,
     world: Option<&str>,
     id: &str,
@@ -45,13 +45,30 @@ async fn dispatch(
     result.is_string().then(|| result.to_str().to_string())
 }
 
-fn notify(view: &WebView, world: Option<String>, id: String, event: &'static str, data: Value) {
+pub(super) fn notify(
+    view: &WebView,
+    world: Option<String>,
+    id: String,
+    event: &'static str,
+    data: Value,
+) {
     let view = view.downgrade();
     glib::spawn_future_local(async move {
         if let Some(view) = view.upgrade() {
             dispatch(&view, world.as_deref(), &id, event, &data).await;
         }
     });
+}
+
+pub(super) fn answer(raw: &str) -> Result<Value, String> {
+    if raw.is_empty() {
+        return Ok(Value::Null);
+    }
+    if raw.len() > LIMIT {
+        return Err("Extension reply exceeds 1 MiB.".into());
+    }
+    let mut answer: Value = serde_json::from_str(raw).map_err(|_| "Invalid extension reply.")?;
+    Ok(answer["value"].take())
 }
 
 impl Runtime {
@@ -109,7 +126,7 @@ impl Runtime {
         self.observers.borrow_mut().clear();
     }
 
-    pub(super) fn click(&self, id: &str) -> bool {
+    pub(super) fn click(&self, id: &str, tab: Value) -> bool {
         if !self
             .catalog
             .borrow()
@@ -119,13 +136,7 @@ impl Runtime {
             return false;
         }
         if let Some(view) = self.backgrounds.borrow().get(id) {
-            notify(
-                view,
-                None,
-                id.into(),
-                "clicks",
-                json!({"active":true,"incognito":false}),
-            );
+            notify(view, None, id.into(), "clicks", tab);
             return true;
         }
         false
@@ -154,7 +165,7 @@ impl Runtime {
         });
     }
 
-    async fn message(&self, id: &str, sender: &WebView, data: &Value) -> Result<Value, String> {
+    pub(super) fn pages(&self, id: &str) -> Vec<WebView> {
         let mut pages = Vec::new();
         if let Some(view) = self.backgrounds.borrow().get(id) {
             pages.push(view.clone());
@@ -169,24 +180,39 @@ impl Runtime {
                 pages.push(view);
             }
         }
+        pages
+    }
+
+    async fn message(
+        &self,
+        id: &str,
+        sender: &WebView,
+        mut data: Value,
+        site: bool,
+    ) -> Result<Value, String> {
+        if !data.is_object() {
+            return Err("Invalid message.".into());
+        }
+        data["tab"] = Value::Null;
+        if site {
+            data["tab"] = self.sender_tab(id, sender).ok_or("No such website tab.")?;
+        }
+        if !site || data["frameId"] == 0 {
+            data["url"] = json!(sender.uri().as_deref());
+        }
         let mut delivered = false;
-        for view in pages {
+        for view in self.pages(id) {
             if view == *sender || !self.catalog.borrow().active().any(|p| p.id == id) {
                 continue;
             }
-            let Some(raw) = dispatch(&view, None, id, "message", data).await else {
+            let Some(raw) = dispatch(&view, None, id, "message", &data).await else {
                 continue;
             };
             delivered = true;
             if raw.is_empty() {
                 continue;
             }
-            if raw.len() > LIMIT {
-                return Err("Extension reply exceeds 1 MiB.".into());
-            }
-            let mut answer: Value =
-                serde_json::from_str(&raw).map_err(|_| "Invalid extension reply.")?;
-            return Ok(answer["value"].take());
+            return answer(&raw);
         }
         if delivered {
             Ok(Value::Null)
@@ -221,13 +247,17 @@ impl Runtime {
                 return true;
             }
             let raw = value.to_str();
-            let Some(request) = (raw.len() <= LIMIT)
+            let Some(mut request) = (raw.len() <= LIMIT)
                 .then(|| serde_json::from_str::<Value>(&raw).ok())
                 .flatten()
             else {
                 reply.return_error_message("Invalid extension message or size above 1 MiB.");
                 return true;
             };
+            if !request.is_object() {
+                reply.return_error_message("Invalid extension message.");
+                return true;
+            }
             let reply = reply.clone();
             let complete = move |result: Result<Value, String>| match result {
                 Ok(data) => reply.return_value(&javascriptcore::Value::new_string(
@@ -241,16 +271,30 @@ impl Runtime {
                     state.observe(&id, &view, world.as_deref());
                     complete(Ok(Value::Null));
                 }
-                Some("message") if state.pending.get() < 64 => {
+                Some(op @ ("message" | "query" | "getTab" | "sendTab" | "executeScript")) => {
+                    let site = world.is_some();
+                    if site && op != "message" {
+                        complete(Err("Privileged extension page required.".into()));
+                        return true;
+                    }
+                    if state.pending.get() >= 64 {
+                        complete(Err("Too many pending extension messages.".into()));
+                        return true;
+                    }
                     state.pending.set(state.pending.get() + 1);
                     let id = id.clone();
+                    let op = op.to_owned();
+                    let arg = request["arg"].take();
                     glib::spawn_future_local(async move {
-                        let result = state.message(&id, &view, &request["arg"]).await;
+                        let result = if op == "message" {
+                            state.message(&id, &view, arg, site).await
+                        } else {
+                            state.tab_request(&id, &op, &arg).await
+                        };
                         state.pending.set(state.pending.get() - 1);
                         complete(result);
                     });
                 }
-                Some("message") => complete(Err("Too many pending extension messages.".into())),
                 op => {
                     let mut result = state.catalog.borrow().storage_request(&id, &raw);
                     if matches!(op, Some("set" | "remove" | "clear"))

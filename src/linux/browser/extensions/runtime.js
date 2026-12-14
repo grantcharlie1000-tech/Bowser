@@ -31,6 +31,7 @@
   };
   const changes = event(() => request('observe').catch(() => {}));
   const messages = event(), startup = event(), installed = event(), clicks = event();
+  const frameId = page ? undefined : self === top ? 0 : 1 + (crypto.getRandomValues(new Uint32Array(1))[0] >>> 2);
   const runtime = Object.freeze({
     id,
     get lastError() { return lastError; },
@@ -45,11 +46,30 @@
       if (args.length !== 1 && !(args.length === 2 && Object.keys(args[1] || {}).length === 0)) {
         return complete(Promise.reject(new Error('Only this extension can receive messages.')), cb);
       }
-      return complete(request('message', {data: args[0], url: location.href}), cb);
+      return complete(request('message', {data: args[0], url: location.href, frameId}), cb);
     },
   });
   const api = {runtime, i18n: {getUILanguage: () => navigator.language}};
-  if (page) api.action = api.browserAction = Object.freeze({onClicked: clicks.public});
+  const created = event(), activated = event(), updated = event(), removed = event();
+  if (page) {
+    const grants = JSON.parse(source).permissions || [];
+    api.action = api.browserAction = Object.freeze({onClicked: clicks.public});
+    api.tabs = Object.freeze({
+      onCreated: created.public,
+      onActivated: activated.public,
+      onUpdated: updated.public,
+      onRemoved: removed.public,
+      query: (q, cb) => complete(request('query', q), cb),
+      get: (tabId, cb) => complete(request('getTab', {tabId}), cb),
+      sendMessage(tabId, data, options, cb) {
+        if (typeof options === 'function') { cb = options; options = undefined; }
+        return complete(request('sendTab', {tabId, data, options}), cb);
+      },
+    });
+    if (grants.includes('scripting')) api.scripting = Object.freeze({
+      executeScript: (details, cb) => complete(request('executeScript', details), cb),
+    });
+  }
   if (local) {
     const area = {onChanged: changes.public};
     for (const op of ['get', 'set', 'remove', 'clear', 'getBytesInUse', 'getKeys']) {
@@ -68,7 +88,7 @@
     if (owner !== id) return;
     const data = JSON.parse(payload);
     if (name === 'message') {
-      const sender = Object.freeze({id, url: data.url});
+      const sender = Object.freeze({id, url: data.url, tab: data.tab || undefined, frameId: data.frameId});
       return new Promise((resolve, reject) => {
         let async = false;
         const answer = value => {
@@ -87,11 +107,12 @@
         if (!async) resolve('');
       });
     }
-    const target = {startup, installed, clicks, changes}[name];
+    const target = {startup, installed, clicks, changes, created, activated, updated, removed}[name];
     for (const fn of target.listeners) {
       try {
         if (name === 'changes') fn(data, 'local');
         else if (name === 'startup') fn();
+        else if (Array.isArray(data)) fn(...data);
         else fn(data);
       } catch {}
     }

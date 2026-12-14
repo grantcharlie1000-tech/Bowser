@@ -234,3 +234,66 @@ fn resolves_localized_extension_name_from_reviewed_files_and_rejects_spoofed_nam
     let catalog = Catalog::open(&profile.0, false);
     assert_eq!(catalog.entries()[0].name, "Nice name");
 }
+
+#[test]
+fn host_grants_are_explicit_and_independent_of_tabs_and_content_scripts() {
+    let root = Sandbox::new();
+    root.file("worker.js", "void 0;");
+    root.file("inject.js", "document.title = 'hello';");
+    let load = |permission: &str| {
+        root.file(
+            "manifest.json",
+            &value!({
+                "name":"Test", "version":"1", "manifest_version":3,
+                "permissions":["tabs","scripting"],
+                "host_permissions":[permission],
+                "background":{"service_worker":"worker.js"},
+                "content_scripts":[{"matches":["https://*/*"],"js":["worker.js"]}]
+            })
+            .to_string(),
+        );
+        Package::prepare(&root.0, &root.0, false)
+    };
+    for pattern in [
+        "file:///*",
+        "https://user@example.org/*",
+        "https://example.org/site/*",
+        "http://example.org:80/*",
+        "https://example.org/*?",
+    ] {
+        assert!(load(pattern).is_err(), "{pattern}");
+    }
+    let p = load("https://*.example.org/*").unwrap();
+    assert!(p.permits("tabs"));
+    for host in [
+        "https://example.org",
+        "https://sub.EXAMPLE.org",
+        "https://a.b.c.example.org:9001/",
+    ] {
+        assert!(p.grants_host(&url::Url::parse(host).unwrap()));
+    }
+    for host in [
+        "http://example.org",
+        "https://example.org.evil.test",
+        "https://notexample.org",
+        "https://example.org@evil.test",
+        "bowser://settings",
+    ] {
+        assert!(!p.grants_host(&url::Url::parse(host).unwrap()), "{host}");
+    }
+    assert!(
+        p.injection(&[value!("inject.js")])
+            .unwrap()
+            .contains("hello")
+    );
+    for blocked in [
+        "../inject.js",
+        "manifest.json",
+        "missing.js",
+        "/inject.js",
+        "https://example.org/a.js",
+    ] {
+        assert!(p.injection(&[value!(blocked)]).is_err());
+    }
+    assert!(root.sample().injection(&[value!("article.js")]).is_err());
+}

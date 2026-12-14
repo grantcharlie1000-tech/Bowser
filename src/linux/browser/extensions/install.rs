@@ -50,6 +50,32 @@ async fn review(window: &gtk::ApplicationWindow, package: &Package, origin: Orig
             false,
         ),
     }
+    if !manifest.permissions.is_empty() {
+        line("Browser permissions", true);
+        line(&manifest.permissions.join(", "), false);
+    }
+    if package.permits("tabs") {
+        line(
+            "Can read the address and title of each regular website tab.",
+            false,
+        );
+    }
+    if package.permits("activeTab") {
+        line(
+            "Can access the current website when you click its toolbar button.",
+            false,
+        );
+    }
+    if !package.hosts.is_empty() {
+        line("Can read website addresses and titles on these sites", true);
+        line(&package.hosts.join("\n"), false);
+    }
+    if package.permits("scripting") {
+        line(
+            "Can run its own scripts on sites you grant access to. These can read and change text you enter.",
+            false,
+        );
+    }
     if !package.scripts.is_empty() {
         line(
             "This extension can read and change matching websites, including text you enter.",
