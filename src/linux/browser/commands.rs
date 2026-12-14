@@ -373,7 +373,7 @@ impl Browser {
                     if self.private(self.active()) {
                         None
                     } else {
-                        crate::favicon::load_favicon_bytes(host).ok().flatten()
+                        crate::bookmark_icons::icon_png(host)
                     }
                 },
             )

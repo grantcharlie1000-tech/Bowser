@@ -7,7 +7,7 @@ impl Browser {
         Paths::in_dir(self.shared.profile.root())
     }
 
-    fn start_snapshot(&self, view: &WebView, error: Option<&str>) {
+    pub(in crate::linux::browser) fn start_snapshot(&self, view: &WebView, error: Option<&str>) {
         if !self.showing(view) {
             return;
         }
@@ -40,6 +40,9 @@ impl Browser {
             ));
         }
         let page = cache.as_ref().unwrap();
+        if !guest && !page.missing_icons.is_empty() {
+            crate::bookmark_icons::fetch_missing(0, page.missing_icons.iter().map(String::as_str));
+        }
         ui::send(view, &[page.json_with_ack(error)]);
         ui::send(view, &page.thumbs);
     }

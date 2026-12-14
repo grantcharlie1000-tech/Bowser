@@ -17,6 +17,9 @@ use std::{
     sync::{Condvar, Mutex, OnceLock},
 };
 
+#[cfg(target_os = "linux")]
+pub(crate) static REVISION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The window message a finished batch of fetches posts to the browser window.
 pub const WM_BOOKMARK_ICONS: u32 = 0x8000 /* WM_APP */ + 0x5E4;
 /// Side of the re-encoded icon: crisp at 200% for a 16 px glyph.

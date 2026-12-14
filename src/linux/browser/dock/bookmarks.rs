@@ -18,7 +18,9 @@ impl Browser {
                 .map_or("", |b| &b.title),
             can_add_current: engine::web_url(&self.url()).is_some(),
         };
-        let data = marks::snapshot_view(&self.shared.bookmarks.borrow(), &state, favicon);
+        let data = marks::snapshot_view(&self.shared.bookmarks.borrow(), &state, |host| {
+            self.bookmark_icon(host)
+        });
         ui::send(&view, &[data]);
     }
 

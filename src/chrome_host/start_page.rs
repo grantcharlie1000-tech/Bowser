@@ -60,10 +60,7 @@ pub fn snapshot_json(s: &Snapshot<'_>) -> String {
 }
 
 pub(crate) fn start_icon_png(host: &str) -> Option<Vec<u8>> {
-    #[cfg(windows)]
-    return crate::bookmark_icons::start_icon_png(host);
-    #[cfg(not(windows))]
-    crate::favicon::load_favicon_bytes(host).ok().flatten()
+    crate::bookmark_icons::start_icon_png(host)
 }
 
 /// [`snapshot_json`] with an injectable favicon lookup (host to cached PNG bytes).

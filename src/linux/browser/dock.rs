@@ -374,7 +374,3 @@ impl Browser {
         }
     }
 }
-
-fn favicon(host: &str) -> Option<Vec<u8>> {
-    crate::favicon::load_favicon_bytes(host).ok().flatten()
-}

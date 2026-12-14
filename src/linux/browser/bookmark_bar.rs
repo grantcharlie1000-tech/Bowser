@@ -28,6 +28,7 @@ struct Snapshot {
 pub(super) struct Bar {
     view: OnceCell<WebView>,
     ready: Cell<bool>,
+    icon_revision: Cell<usize>,
     last: RefCell<Option<Snapshot>>,
     groups: RefCell<Option<Vec<String>>>,
 }
@@ -38,7 +39,7 @@ impl Bar {
     }
 }
 
-fn row(mark: Bookmark) -> BarItem {
+fn row(window: &Browser, mark: Bookmark) -> BarItem {
     let Bookmark {
         id, title, kind, ..
     } = mark;
@@ -47,11 +48,7 @@ fn row(mark: Bookmark) -> BarItem {
         BookmarkKind::Link { url, .. } => (false, url),
     };
     let fav = engine::web_url(&url)
-        .and_then(|u| {
-            crate::favicon::load_favicon_bytes(u.host_str()?)
-                .ok()
-                .flatten()
-        })
+        .and_then(|u| window.bookmark_icon(u.host_str()?))
         .and_then(|bytes| protocol::favicon_data_uri(&bytes))
         .filter(|s| s.len() <= 8192)
         .unwrap_or_default();
@@ -65,6 +62,31 @@ fn row(mark: Bookmark) -> BarItem {
 }
 
 impl Browser {
+    pub(super) fn bookmark_icon(&self, host: &str) -> Option<Vec<u8>> {
+        let icon = crate::bookmark_icons::icon_png(host);
+        if icon.is_none() && !self.private(self.active()) {
+            crate::bookmark_icons::fetch_missing(0, [host]);
+        }
+        icon
+    }
+
+    pub(super) fn poll_icons(self: &Rc<Self>) {
+        let revision = crate::bookmark_icons::REVISION.load(std::sync::atomic::Ordering::Relaxed);
+        if self.bookmark_bar.icon_revision.replace(revision) == revision {
+            return;
+        }
+        self.bookmark_bar.invalidate();
+        self.sync_bookmark_bar();
+        self.redraw_bookmarks("");
+        if self.url().is_empty()
+            && !self.private(self.active())
+            && let Some(view) = self.stack.visible_child().and_downcast::<WebView>()
+            && view.uri().as_deref() == Some(assets::SPLIT_START_URL)
+        {
+            self.start_snapshot(&view, None);
+        }
+    }
+
     fn live_groups(&self) -> Vec<(String, Vec<TabId>)> {
         let mut groups = Vec::<(String, Vec<TabId>)>::new();
         for (id, key) in self.strip_rows() {
@@ -172,7 +194,7 @@ impl Browser {
         let marks = bar::bar_items(&store, snapshot.folder)
             .into_iter()
             .take(bar::MAX_BAR_ITEMS)
-            .map(row)
+            .map(|mark| row(self, mark))
             .collect::<Vec<_>>();
         let json = bar::bar_snapshot_json(
             snapshot.display.key(),

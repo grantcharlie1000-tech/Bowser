@@ -1,4 +1,4 @@
-//! Favicon decoding through Windows Imaging Component and a small LRU cache.
+//! Platform raster icon decoding and a small LRU cache.
 
 use crate::tabs::FaviconKey;
 use std::{fs, io, path::PathBuf, time::SystemTime};
@@ -219,12 +219,12 @@ fn store_favicon_in(dir: &std::path::Path, host: &str, bytes: &[u8]) -> io::Resu
     if file_holds(&path, bytes) {
         return Ok(name);
     }
-    fs::create_dir_all(dir)?;
-    let temp = path.with_extension("tmp");
     forget_bytes(&path);
-    fs::write(&temp, bytes)?;
     #[cfg(windows)]
     {
+        fs::create_dir_all(dir)?;
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, bytes)?;
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::Storage::FileSystem::{
             MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
@@ -239,8 +239,16 @@ fn store_favicon_in(dir: &std::path::Path, host: &str, bytes: &[u8]) -> io::Resu
             )?;
         }
     }
-    #[cfg(not(windows))]
-    fs::rename(temp, &path)?;
+    #[cfg(target_os = "linux")]
+    {
+        if let Err(e) = fs::create_dir(dir)
+            && !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
+            return Err(e);
+        }
+        crate::productivity::replace_file(&path, bytes, false)?;
+        crate::bookmark_icons::REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     evict_old_favicons(dir)?;
     Ok(name)
 }
@@ -431,11 +439,10 @@ pub fn decode(bytes: &[u8], target_px: u32) -> Option<FaviconBitmap> {
     wic::decode(bytes, target_px)
 }
 
-/// WIC is only available on Windows.
-#[cfg(not(windows))]
-pub fn decode(_bytes: &[u8], _target_px: u32) -> Option<FaviconBitmap> {
-    None
-}
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::decode;
 
 #[cfg(windows)]
 mod wic {

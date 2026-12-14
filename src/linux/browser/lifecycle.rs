@@ -98,6 +98,7 @@ impl Browser {
                 glib::ControlFlow::Break,
                 move || {
                     w.poll_reloads();
+                    w.poll_icons();
                     w.check_sleep(w.shared.benchmark_pressure);
                     glib::ControlFlow::Continue
                 }
