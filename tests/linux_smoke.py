@@ -550,6 +550,9 @@ def extension_test(root, base):
     (source / "manifest.json").write_text(json.dumps(manifest))
     (source / "worker.js").write_text("""
         import { nextVisit } from './visits.js';
+        if (typeof document !== 'undefined' || !(self instanceof WorkerGlobalScope)) {
+            throw new Error('Expected a worker');
+        }
         chrome.runtime.onMessage.addListener((request, sender, answer) => {
             if (sender.id !== chrome.runtime.id) throw new Error("Wrong extension");
             if (request === "visit" && sender.url.startsWith("http://127.0.0.1:")) {

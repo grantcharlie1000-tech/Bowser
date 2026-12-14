@@ -8,7 +8,59 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsa
 
 pub(super) const GENERATED: &str = "@background.html";
 
-fn context(package: Arc<Package>, base: String, html: Option<String>) -> WebContext {
+const CHANNEL: &str = include_str!("worker.js");
+
+// MV3 scripts run in an actual dedicated Worker so importScripts, relative
+// module imports and worker globals resolve against the packaged script.
+// The host document and its message handler stay in the extension's context.
+struct Worker {
+    path: String,
+    code: String,
+    host: String,
+}
+
+impl Worker {
+    fn for_background(p: &Package) -> Option<Self> {
+        let extensions::Background::Scripts { paths, module } = p.background.as_ref()? else {
+            return None;
+        };
+        if p.manifest.manifest_version != 3 {
+            return None;
+        }
+        let entry = paths.first()?;
+        let path = format!("{entry}@worker.js");
+        let kind = if *module { "module" } else { "classic" };
+        let host = format!(
+            "{}('{}','{}','{}',{CHANNEL});",
+            include_str!("worker-host.js"),
+            p.id,
+            path,
+            kind
+        );
+        let load = if *module {
+            format!("await import('/{entry}');")
+        } else {
+            format!("importScripts('/{entry}');")
+        };
+        let code = format!(
+            r#"(() => {{
+                const postMessage = {CHANNEL}(self, args => self.__bowserExtensionEvent(...args));
+                {}
+            }})();
+            {load}
+            self.postMessage('ready');"#,
+            bootstrap(p, true, "{postMessage}"),
+        );
+        Some(Self { path, code, host })
+    }
+}
+
+fn context(
+    package: Arc<Package>,
+    base: String,
+    html: Option<String>,
+    worker: Option<Worker>,
+) -> WebContext {
     let web = WebContext::new();
     if let Some(security) = web.security_manager() {
         security.register_uri_scheme_as_secure(SCHEME);
@@ -21,7 +73,9 @@ fn context(package: Arc<Package>, base: String, html: Option<String>) -> WebCont
             .as_deref()
             .and_then(|u| u.strip_prefix(&base))
             .and_then(|name| {
-                if name == GENERATED {
+                if let Some(worker) = worker.as_ref().filter(|w| w.path == name) {
+                    Some(("text/javascript", worker.code.as_bytes()))
+                } else if name == GENERATED {
                     Some(("text/html", html.as_ref()?.as_bytes()))
                 } else {
                     Some((
@@ -118,15 +172,23 @@ impl Runtime {
         let manager = UserContentManager::new();
         let network = NetworkSession::new_ephemeral();
         network.connect_download_started(|_, d| d.cancel());
+        let worker = if path == GENERATED {
+            Worker::for_background(p)
+        } else {
+            None
+        };
+        let init = worker
+            .as_ref()
+            .map_or_else(|| bootstrap(p, true, "undefined"), |w| w.host.clone());
         manager.add_script(&UserScript::new(
-            &bootstrap(p, true),
+            &init,
             Frames::TopFrame,
             When::Start,
             &[],
             &[],
         ));
         let view = WebView::builder()
-            .web_context(&context(p.clone(), base, html))
+            .web_context(&context(p.clone(), base, html, worker))
             .network_session(&network)
             .user_content_manager(&manager)
             .build();

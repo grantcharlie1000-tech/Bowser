@@ -36,10 +36,10 @@ fn scopes(rule: &Script) -> (Frames, Vec<&str>, Vec<&str>) {
     )
 }
 
-fn bootstrap(package: &Package, page: bool) -> String {
+fn bootstrap(package: &Package, page: bool, handler: &str) -> String {
     let source = serde_json::to_string(&package.config).unwrap();
     format!(
-        "{}('{}',{source},{},{page});",
+        "{}('{}',{source},{},{page},{handler});",
         include_str!("extensions/runtime.js"),
         package.id,
         package.storage
@@ -71,7 +71,7 @@ impl Runtime {
                         source, frames, when, &world, &allow, &block,
                     ))
                 };
-                add(&bootstrap(p, false), When::Start);
+                add(&bootstrap(p, false, "undefined"), When::Start);
                 let when = match rule.when {
                     Timing::Start => When::Start,
                     Timing::End | Timing::Idle => When::End,

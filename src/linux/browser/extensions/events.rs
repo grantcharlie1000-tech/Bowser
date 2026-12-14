@@ -65,6 +65,10 @@ impl Runtime {
             }
             let (path, html) = match background {
                 Background::Page(path) => (path.as_str(), None),
+                Background::Scripts { .. } if p.manifest.manifest_version == 3 => (
+                    page::GENERATED,
+                    Some("<!doctype html><meta charset=utf-8>".into()),
+                ),
                 Background::Scripts { paths, module } => {
                     let ty = if *module { " type=\"module\"" } else { "" };
                     let mut html = String::from("<!doctype html><meta charset=utf-8>");

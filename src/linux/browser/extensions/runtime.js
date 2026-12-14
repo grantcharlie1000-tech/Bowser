@@ -1,6 +1,5 @@
-((id, source, local, page) => {
+((id, source, local, page, handler = window.webkit.messageHandlers[id]) => {
   if (globalThis.chrome?.runtime?.id === id) return;
-  const handler = window.webkit.messageHandlers[id];
   const request = async (op, arg) => {
     const raw = JSON.stringify({op, arg});
     if (raw.length > 1048576) throw new Error('Extension request exceeds 1 MiB.');
