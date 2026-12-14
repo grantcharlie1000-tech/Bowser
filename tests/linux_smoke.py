@@ -669,7 +669,7 @@ def welcome_test(root, base):
 
 def install_folder(proc, source, pattern):
     press_control("Install unpacked…")
-    window(proc, "Choose an extension folder", chooser=True)
+    chooser = window(proc, "Choose an extension folder", chooser=True)
     key("alt+Home")
     time.sleep(0.4)
     key("ctrl+l", "ctrl+a")
@@ -678,6 +678,11 @@ def install_folder(proc, source, pattern):
     key("Home", "Delete", "End")
     time.sleep(0.7)
     key("Return")
+    # The GTK portal can consume Return to complete a folder with subfolders.
+    # Confirm only if the original chooser still has keyboard focus.
+    time.sleep(1)
+    if xdo("getwindowfocus") == chooser:
+        key("Return")
     review = window(proc, "Review extension")
     accessible(pattern)
     accessible("Install extension", "button")
