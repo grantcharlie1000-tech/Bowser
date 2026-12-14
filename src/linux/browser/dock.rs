@@ -68,7 +68,7 @@ impl Browser {
         dialog.present();
     }
 
-    fn panel_is(&self, view: &WebView) -> bool {
+    pub(super) fn panel_is(&self, view: &WebView) -> bool {
         self.dock
             .current
             .borrow()

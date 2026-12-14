@@ -9,6 +9,23 @@ fn time() -> Time {
     Time { now: D0 + 12 * 3600, offset_secs: 0 }
 }
 
+#[test]
+fn app_download_retry_keeps_the_app_id_after_restart() {
+    let mut log = DownloadManager::in_memory(false);
+    let url = "https://example.org/attachment";
+    log.on_event_from(
+        DownloadEvent::Started { key: 1, url: url.into(), path: path("file.txt"), total: 10 },
+        NOON_MS,
+        Some(7),
+    );
+    let file = render(log.entries(), log.next_id());
+    let (entries, _) = parse(&file);
+    assert_eq!(entries[0].app_id, Some(7));
+    assert_eq!(entries[0].url, url);
+    assert!(parse(&file.replace("app=7", "app=invalid")).0.is_empty());
+    assert_eq!(parse(&file.replace("\tapp=7", "")).0[0].app_id, None);
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -1062,6 +1079,25 @@ fn a_failed_reread_keeps_memory_and_disk_until_the_file_is_readable_again() {
     assert!(reopened.get(foreign).is_some() && reopened.get(local).is_some());
 }
 
+// Keep the original file readable for the merge, but prevent the replacement.
+// A read-only directory would not force this failure when testing as root.
+fn with_failed_writes<T>(m: &mut DownloadManager, file: &Path, run: impl FnOnce(&mut DownloadManager) -> T) -> T {
+    #[cfg(target_os = "linux")]
+    let _guard = {
+        use std::os::fd::AsRawFd;
+        let guard = std::fs::File::open(file).unwrap();
+        m.store = Store::File(PathBuf::from(format!("/proc/self/fd/{}", guard.as_raw_fd())));
+        guard
+    };
+    #[cfg(windows)]
+    std::fs::create_dir(file.with_extension("tmp")).unwrap();
+    let result = run(m);
+    #[cfg(windows)]
+    std::fs::remove_dir(file.with_extension("tmp")).unwrap();
+    m.store = Store::File(file.to_owned());
+    result
+}
+
 #[test]
 fn a_failed_write_is_not_synced_and_pending_changes_are_retried() {
     let tmp = TempDir::new("write-failure");
@@ -1071,18 +1107,18 @@ fn a_failed_write_is_not_synced_and_pending_changes_are_retried() {
     finish(&mut m, 1, 10, 10, 2_000);
     let saved = std::fs::read(&file).unwrap();
     let synced = m.synced.clone();
-    // A directory at the atomic writer's temporary path reliably fails on Windows and Linux.
-    std::fs::create_dir(file.with_extension("tmp")).unwrap();
-    assert!(m.remove(removed));
-    let local = start(&mut m, 2, "local.bin", 10, 3_000);
-    assert_eq!(m.list_state(), ListState::Error);
-    assert_eq!(m.synced, synced, "a failed write did not synchronize the computed list");
-    for ack in [Ack::Removed, Ack::Restored, Ack::Cleared] {
-        assert!(m.snapshot_for_page("", ack, time()).contains("\"ack\":\"failed\""));
-    }
-    assert_eq!(std::fs::read(&file).unwrap(), saved);
-    assert!(m.dropped.contains(&removed) && m.authored.contains(&local));
-    std::fs::remove_dir(file.with_extension("tmp")).unwrap();
+    let local = with_failed_writes(&mut m, &file, |m| {
+        assert!(m.remove(removed));
+        let local = start(m, 2, "local.bin", 10, 3_000);
+        assert_eq!(m.list_state(), ListState::Error);
+        assert_eq!(m.synced, synced, "a failed write did not synchronize the computed list");
+        for ack in [Ack::Removed, Ack::Restored, Ack::Cleared] {
+            assert!(m.snapshot_for_page("", ack, time()).contains("\"ack\":\"failed\""));
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        assert!(m.dropped.contains(&removed) && m.authored.contains(&local));
+        local
+    });
     let revision = m.revision();
     m.save();
     assert_eq!(m.list_state(), ListState::On);
@@ -1113,11 +1149,11 @@ fn a_write_failure_does_not_import_foreign_entries_that_a_retry_could_resurrect(
     let mut owner = DownloadManager::open(&file);
     let foreign = start(&mut owner, 1, "foreign.bin", 10, 1_000);
     finish(&mut owner, 1, 10, 10, 2_000);
-    std::fs::create_dir(file.with_extension("tmp")).unwrap();
-    m.save();
-    assert_eq!(m.list_state(), ListState::Error);
-    assert!(m.get(foreign).is_none(), "a failed write does not commit the merge to memory");
-    std::fs::remove_dir(file.with_extension("tmp")).unwrap();
+    with_failed_writes(&mut m, &file, |m| {
+        m.save();
+        assert_eq!(m.list_state(), ListState::Error);
+        assert!(m.get(foreign).is_none(), "a failed write does not commit the merge to memory");
+    });
     assert!(owner.remove(foreign));
     m.save();
     assert_eq!(m.list_state(), ListState::On);

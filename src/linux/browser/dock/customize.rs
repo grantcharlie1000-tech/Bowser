@@ -205,7 +205,7 @@ impl Browser {
             .map(|s| s.apps)
             .unwrap_or_default()
     }
-    pub(super) fn app_session(&self, id: u32) -> Result<NetworkSession, String> {
+    pub(in crate::linux::browser) fn app_session(&self, id: u32) -> Result<NetworkSession, String> {
         if let Some(session) = self.shared.app_sessions.borrow().get(&id) {
             return Ok(session.clone());
         }
@@ -216,7 +216,7 @@ impl Browser {
             .join("WebApps")
             .join(id.to_string());
         let session = engine::session(Some(&path))?;
-        session.connect_download_started(|_, d| d.cancel());
+        self.shared.connect_downloads(&session, Some(id));
         self.shared
             .app_sessions
             .borrow_mut()

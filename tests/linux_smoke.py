@@ -61,7 +61,8 @@ class Pages(http.server.BaseHTTPRequestHandler):
         elif page == "/mailbox":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            body = b"""<h1>Inbox</h1><script>
+            self.send_header("Set-Cookie", "Mailbox=AppOnly; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax")
+            body = b"""<h1>Inbox</h1><a href="/attachment" download>Save attachment</a><script>
                 localStorage.setItem("test", "App storage");
                 window.onresize = () => document.title = "(4) App width " + innerWidth;
                 window.onresize();
@@ -172,15 +173,17 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")
             body = b"window.tracked = true"
-        elif page == "/slow":
+        elif page in ("/slow", "/attachment"):
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Disposition", 'attachment; filename="slow.txt"')
+            name = "attachment.bin" if page == "/attachment" else "slow.txt"
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            use_app = "Mailbox=AppOnly" in self.headers.get("Cookie", "")
             self.send_header("Content-Length", str(96 * 8192))
             self.end_headers()
             try:
                 for n in range(96):
-                    self.wfile.write(bytes([n]) * 8192)
+                    self.wfile.write(bytes([n if use_app == (page == "/attachment") else 255]) * 8192)
                     self.wfile.flush()
                     time.sleep(0.07)
             except ConnectionError:
@@ -347,6 +350,10 @@ def accessible(name, role=None, visible=True):
 
 def press_control(name, role=None):
     x, y = accessible(name, role)
+    if role == "menu item":
+        # An opening menu can move when the renderer reports its final size.
+        time.sleep(0.2)
+        x, y = accessible(name, role)
     xdo("mousemove", str(x), str(y), "click", "1")
     # Let WebKit commit keyboard focus after the pointer release.
     time.sleep(0.3)
@@ -907,6 +914,10 @@ def bookmark_details_test(root, base):
 def app_test(root, base):
     data = root / "Panels"
     data.mkdir()
+    downloads = data / "Files"
+    downloads.mkdir()
+    (data / "settings.txt").write_text(f"download_dir={downloads}\n")
+    history = data / "downloads.txt"
     (data / "sidebar.txt").write_text(
         f"bowser-sidebar-v1\nitem\tapps\tapps\t1\napp\t1\tMailbox\t{base}/mailbox\t-\t0\n"
     )
@@ -945,12 +956,34 @@ def app_test(root, base):
     with start("--data-dir", data, base + "/tile1") as proc:
         wid = launch(proc, True)
         until(lambda: f"Panel 1 {1150 - width}x" in xdo("getwindowname", wid), "saved panel size")
+        press_control("Save attachment", "link")
+        press_control("Cancel attachment.bin")
+        until(lambda: "\tcancelled\t" in history.read_text(), "app download cancellation")
+        assert "\tapp=1" in history.read_text()
+        key("Escape")
+        press_control("Inbox", "heading")
         key("Escape")
         until(lambda: "Panel 1 1150x" in xdo("getwindowname", wid), "panel dismissed")
         visit(base + "/storage")
         window(proc, "Empty storage")
         key("ctrl+shift+w")
-    print("Pinned app controls, size, restart and storage isolation passed", flush=True)
+    with start("--data-dir", data, base + "/page.html") as proc:
+        window(proc, "Agent fixture")
+        key("ctrl+j")
+        window(proc, "Downloads")
+        accessible("Retry attachment.bin")
+        time.sleep(0.6)
+        press_control("Retry attachment.bin")
+        # Wait for the new transfer row to replace the first result and settle.
+        accessible("Pause attachment.bin")
+        time.sleep(0.55)
+        press_control("Pause attachment.bin")
+        until(lambda: "\tpaused\t" in history.read_text(), "app download paused")
+        press_control("Resume attachment.bin")
+        until(lambda: "\tdone\t" in history.read_text(), "app download complete")
+        assert (downloads / "attachment.bin").read_bytes() == b"".join(bytes([i]) * 8192 for i in range(96))
+        key("ctrl+shift+w")
+    print("Pinned app controls, storage isolation and app downloads across restart passed", flush=True)
 
 
 def cycling_test(root, base):

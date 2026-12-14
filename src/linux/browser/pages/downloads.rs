@@ -79,9 +79,32 @@ impl Browser {
             Outcome::OpenPage => self.action("downloads"),
             Outcome::CopyLink(text) => self.window.clipboard().set_text(&text),
             Outcome::Retry(text) => {
-                if let Some(url) = engine::web_url(&text) {
-                    self.shared.network.download_uri(url.as_str());
-                }
+                let Some(url) = engine::web_url(&text) else {
+                    return Ack::Failed;
+                };
+                let app = self
+                    .shared
+                    .download_log
+                    .borrow()
+                    .get(id)
+                    .and_then(|e| e.app_id);
+                let session = match app {
+                    Some(app) => {
+                        if !self.pinned_apps().iter().any(|a| a.id == app) {
+                            self.message("The web app that started this download was removed.");
+                            return Ack::Failed;
+                        }
+                        match self.app_session(app) {
+                            Ok(session) => session,
+                            Err(e) => {
+                                self.message(&e);
+                                return Ack::Failed;
+                            }
+                        }
+                    }
+                    None => self.shared.network.clone(),
+                };
+                self.shared.download_again(&session, url.as_str(), None);
             }
             _ => return Ack::Failed,
         }

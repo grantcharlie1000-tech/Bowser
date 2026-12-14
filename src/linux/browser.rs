@@ -89,7 +89,9 @@ struct Shared {
     check_result: Cell<&'static str>,
     restart: Cell<bool>,
     session_import: Cell<Option<std::fs::File>>,
+    next_download: Cell<u64>,
     active_downloads: RefCell<HashMap<u64, webkit6::Download>>,
+    pending_downloads: RefCell<HashMap<WebView, Option<u64>>>,
     paused: RefCell<HashMap<u64, downloads::Paused>>,
     filters: RefCell<crate::blocker::webkit::Filters>,
     blocker: RefCell<crate::blocker::BlockerState>,
@@ -374,7 +376,9 @@ impl Shared {
             source_busy: Cell::default(),
             feed_dialog: glib::WeakRef::new(),
             protection_result: RefCell::default(),
+            next_download: Cell::default(),
             active_downloads: RefCell::default(),
+            pending_downloads: RefCell::default(),
             paused: RefCell::default(),
             sites: RefCell::new(SitePrefsStore::load(&profile.site_prefs_file())),
             profile,
@@ -395,7 +399,8 @@ impl Shared {
             _lock: lock,
         });
         shared.extensions.start_backgrounds(None);
-        shared.connect_downloads();
+        shared.update_downloads();
+        shared.connect_downloads(&shared.network, None);
         shared.schedule_updates();
         shared.watch_theme();
         let css = gtk::CssProvider::new();
@@ -901,6 +906,7 @@ impl Browser {
 
     fn can_restart(&self) -> Result<gtk::Application, String> {
         if !self.shared.active_downloads.borrow().is_empty()
+            || !self.shared.pending_downloads.borrow().is_empty()
             || !self.shared.paused.borrow().is_empty()
         {
             return Err("Finish or cancel your downloads before restarting Bowser.".into());

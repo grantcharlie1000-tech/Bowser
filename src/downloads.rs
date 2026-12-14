@@ -273,6 +273,8 @@ pub struct DownloadEntry {
     pub name: String,
     /// The source URL, http(s) only (empty for anything else, e.g. a blob: download).
     pub url: String,
+    /// A web app's requests must use its own site data, including on retry.
+    pub app_id: Option<u32>,
     pub path: PathBuf,
     pub state: State,
     /// A finished download whose file is gone (shown as state `missing`).
@@ -854,11 +856,15 @@ impl DownloadManager {
     // --- engine events ---
 
     pub fn on_event(&mut self, event: DownloadEvent, now_ms: u64) -> Change {
+        self.on_event_from(event, now_ms, None)
+    }
+
+    pub(crate) fn on_event_from(&mut self, event: DownloadEvent, now_ms: u64, app_id: Option<u32>) -> Change {
         let change = match event {
             DownloadEvent::Started { key, url, path, total } => {
                 // a new file at a path that had one before (deleted, then downloaded again) has its own icon
                 self.icons.get_mut().forget(&crate::file_icon::IconKey::File(path.clone()));
-                self.started(key, &url, path, total, now_ms)
+                self.started(key, &url, path, total, now_ms, app_id)
             }
             DownloadEvent::Progress { key, got, total } => self.progress(key, got, total, now_ms),
             DownloadEvent::State { key, state, got, total, err, can_resume } => {
@@ -875,7 +881,7 @@ impl DownloadManager {
         change
     }
 
-    fn started(&mut self, key: u64, url: &str, path: PathBuf, total: i64, now_ms: u64) -> Change {
+    fn started(&mut self, key: u64, url: &str, path: PathBuf, total: i64, now_ms: u64, app_id: Option<u32>) -> Change {
         if self.index_of_key(key).is_some() {
             return Change::None;
         }
@@ -898,6 +904,7 @@ impl DownloadManager {
             id,
             name,
             url: clean_source_url(url),
+            app_id,
             path,
             state: State::Active,
             missing: false,
@@ -1504,13 +1511,13 @@ fn day_label(day: i64, today: i64) -> String {
 
 
 
-/// `#next`, then `id started ended state got total name url path err` per entry.
+/// `#next`, then `id started ended state got total name url path err` and an optional web app ID.
 fn render(entries: &[DownloadEntry], next_id: u32) -> String {
     let mut text = format!("#next\t{next_id}\n");
     let skip = entries.len().saturating_sub(MAX_ENTRIES);
     for e in &entries[skip..] {
         text.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             e.id,
             e.started,
             e.ended,
@@ -1522,6 +1529,10 @@ fn render(entries: &[DownloadEntry], next_id: u32) -> String {
             escape(&e.path.to_string_lossy()),
             escape(&e.err),
         ));
+        if let Some(app) = e.app_id {
+            text.push_str(&format!("\tapp={app}"));
+        }
+        text.push('\n');
     }
     text
 }
@@ -1568,7 +1579,7 @@ fn parse_as(text: &str, interrupt_running: bool) -> (Vec<DownloadEntry>, u32) {
             }
             continue;
         }
-        let fields: Vec<&str> = line.splitn(10, '\t').collect();
+        let fields: Vec<&str> = line.splitn(11, '\t').collect();
         if fields.len() < 9 {
             continue;
         }
@@ -1585,6 +1596,13 @@ fn parse_as(text: &str, interrupt_running: bool) -> (Vec<DownloadEntry>, u32) {
         if id == 0 || entries.iter().any(|e| e.id == id) {
             continue;
         }
+        let app_id = match fields.get(10) {
+            None => None,
+            Some(field) => match field.strip_prefix("app=").and_then(|v| v.parse::<u32>().ok()) {
+                Some(id) if id > 0 => Some(id),
+                _ => continue,
+            },
+        };
         let path = PathBuf::from(unescape(fields[8]));
         if !path.is_absolute() {
             continue;
@@ -1594,6 +1612,7 @@ fn parse_as(text: &str, interrupt_running: bool) -> (Vec<DownloadEntry>, u32) {
             id,
             name: sanitize_file_name(&unescape(fields[6])),
             url: clean_source_url(&unescape(fields[7])),
+            app_id,
             path,
             state: if interrupted { State::Failed } else { state },
             missing: false,

@@ -93,14 +93,123 @@ impl Browser {
 // the selected destination and a repeatable GET, never a form or its body.
 // On resume the same NetworkSession repeats that GET from byte zero.
 pub(super) struct Paused {
+    network: NetworkSession,
     url: String,
     path: std::path::PathBuf,
     restarting: Option<webkit6::Download>,
 }
 
 impl Shared {
+    // download_uri has no first-party context. Retry a GET as a top-level
+    // navigation so WebKit itself selects the right cookies, including on
+    // redirects. Never display the response or run any page code.
+    pub(super) fn download_again(
+        self: &Rc<Self>,
+        network: &NetworkSession,
+        url: &str,
+        resume: Option<u64>,
+    ) {
+        let view = WebView::builder().network_session(network).build();
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_javascript(false);
+        }
+        engine::restrict(&view, None, |_, _, _| {});
+        view.connect_permission_request(|_, permission| {
+            permission.deny();
+            true
+        });
+        view.connect_decide_policy(glib::clone!(
+            #[weak(rename_to=shared)]
+            self,
+            #[upgrade_or]
+            false,
+            move |v, decision, kind| {
+                if kind != webkit6::PolicyDecisionType::Response {
+                    return false;
+                }
+                if shared.pending_downloads.borrow().contains_key(v)
+                    && let Some(response) =
+                        decision.downcast_ref::<webkit6::ResponsePolicyDecision>()
+                    && response.is_main_frame_main_resource()
+                    && let Some(info) = response.response()
+                    && (200..300).contains(&info.status_code())
+                    && info
+                        .uri()
+                        .is_some_and(|uri| engine::web_url(&uri).is_some())
+                {
+                    decision.download();
+                } else {
+                    decision.ignore();
+                    shared.download_failed(v);
+                }
+                true
+            }
+        ));
+        view.connect_load_failed(glib::clone!(
+            #[weak(rename_to=shared)]
+            self,
+            #[upgrade_or]
+            true,
+            move |v, _, _, err| {
+                if !err.matches(webkit6::PolicyError::FrameLoadInterruptedByPolicyChange) {
+                    shared.download_failed(v);
+                }
+                true
+            }
+        ));
+        view.connect_web_process_terminated(glib::clone!(
+            #[weak(rename_to=shared)]
+            self,
+            move |v, _| shared.download_failed(v)
+        ));
+        self.pending_downloads
+            .borrow_mut()
+            .insert(view.clone(), resume);
+        glib::timeout_add_seconds_local_once(
+            90,
+            glib::clone!(
+                #[weak(rename_to=shared)]
+                self,
+                #[weak]
+                view,
+                move || shared.download_failed(&view)
+            ),
+        );
+        view.load_uri(url);
+    }
+
+    fn download_failed(&self, view: &WebView) {
+        let Some(resume) = self.pending_downloads.borrow_mut().remove(view) else {
+            return;
+        };
+        let message =
+            "Could not restart this download. Try downloading again from the original site.";
+        view.stop_loading();
+        if let Some(key) = resume {
+            self.paused.borrow_mut().remove(&key);
+            let mut log = self.download_log.borrow_mut();
+            log.on_event(
+                DownloadEvent::State {
+                    key,
+                    state: OpState::Failed,
+                    got: 0,
+                    total: -1,
+                    err: message.to_string(),
+                    can_resume: false,
+                },
+                now_ms(),
+            );
+            log.take_released();
+            drop(log);
+            self.update_downloads();
+        }
+        for w in self.windows.borrow().iter() {
+            w.message(message);
+        }
+    }
+
     pub(super) fn transfer_command(
-        &self,
+        self: &Rc<Self>,
         key: u64,
         command: EngineCommand,
     ) -> Result<(), &'static str> {
@@ -119,9 +228,21 @@ impl Shared {
                 if self.paused.borrow().contains_key(&key) {
                     return Ok(());
                 }
+                let log = self.download_log.borrow();
+                let entry = log
+                    .entries()
+                    .iter()
+                    .find(|e| e.op == Some(key))
+                    .ok_or(gone)?;
+                let network = match entry.app_id {
+                    Some(app) => self.app_sessions.borrow().get(&app).cloned().ok_or(gone)?,
+                    None => self.network.clone(),
+                };
+                drop(log);
                 self.paused.borrow_mut().insert(
                     key,
                     Paused {
+                        network,
                         url: url.to_string(),
                         path: Path::new(&path).to_owned(),
                         restarting: None,
@@ -133,28 +254,35 @@ impl Shared {
                 if active.is_some() {
                     return Ok(());
                 }
-                let url = {
+                let (network, url) = {
                     let held = self.paused.borrow();
                     let entry = held.get(&key).ok_or(gone)?;
-                    if entry.restarting.is_some() {
+                    if entry.restarting.is_some()
+                        || self
+                            .pending_downloads
+                            .borrow()
+                            .values()
+                            .any(|v| *v == Some(key))
+                    {
                         return Ok(());
                     }
                     if entry.path.symlink_metadata().is_ok() {
                         return Err("Another file now uses this name. Move it before resuming.");
                     }
-                    entry.url.clone()
+                    (entry.network.clone(), entry.url.clone())
                 };
-                let d = self
-                    .network
-                    .download_uri(&url)
-                    .ok_or("Cannot restart this download.")?;
-                self.paused
-                    .borrow_mut()
-                    .get_mut(&key)
-                    .ok_or(gone)?
-                    .restarting = Some(d);
+                self.download_again(&network, &url, Some(key));
             }
             EngineCommand::Cancel => {
+                let pending = self
+                    .pending_downloads
+                    .borrow()
+                    .iter()
+                    .find_map(|(v, &k)| (k == Some(key)).then(|| v.clone()));
+                if let Some(view) = pending {
+                    self.pending_downloads.borrow_mut().remove(&view);
+                    view.stop_loading();
+                }
                 let held = self.paused.borrow_mut().remove(&key);
                 if let Some(d) = active.or_else(|| held.as_ref().and_then(|p| p.restarting.clone()))
                 {
@@ -218,15 +346,29 @@ impl Shared {
         crate::downloads::resolve_dir(&self.settings.borrow().download_dir, Some(&default))
     }
 
-    pub(super) fn connect_downloads(self: &Rc<Self>) {
-        self.update_downloads();
-        let next = Cell::new(0u64);
-        self.network.connect_download_started(glib::clone!(
+    pub(super) fn connect_downloads(
+        self: &Rc<Self>,
+        network: &NetworkSession,
+        app_id: Option<u32>,
+    ) {
+        network.connect_download_started(glib::clone!(
             #[weak(rename_to=shared)]
             self,
             move |_, d| {
-                let key = next.get();
-                next.set(key + 1);
+                if let Some(original) = d
+                    .web_view()
+                    .and_then(|v| shared.pending_downloads.borrow_mut().remove(&v))
+                    .flatten()
+                {
+                    let mut paused = shared.paused.borrow_mut();
+                    let Some(held) = paused.get_mut(&original) else {
+                        d.cancel();
+                        return;
+                    };
+                    held.restarting = Some(d.clone());
+                }
+                let key = shared.next_download.get();
+                shared.next_download.set(key + 1);
                 shared.active_downloads.borrow_mut().insert(key, d.clone());
                 d.set_allow_overwrite(false);
                 let transfer = Rc::new(Cell::new(key));
@@ -341,11 +483,14 @@ impl Shared {
                                 total,
                             }
                         };
-                        shared.download_log.borrow_mut().on_event(event, now_ms());
+                        shared
+                            .download_log
+                            .borrow_mut()
+                            .on_event_from(event, now_ms(), app_id);
                         shared.download_changed();
                         if let Some(view) = download.web_view() {
                             for w in shared.windows.borrow().iter() {
-                                if w.view() == Some(view.clone()) {
+                                if w.view().as_ref() == Some(&view) || w.panel_is(&view) {
                                     w.downloads_bubble(true);
                                 }
                             }
