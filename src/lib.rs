@@ -42,7 +42,7 @@ pub mod engine;
 pub mod extensions;
 pub mod favicon;
 pub mod feeds; // the feed reader: reading, finding, storing and fetching feeds (T13)
-#[cfg(windows)]
+pub(crate) mod manifest_json;
 pub mod import;
 #[cfg(windows)]
 pub mod instance;

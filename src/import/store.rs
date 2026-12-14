@@ -14,6 +14,9 @@ pub struct ImportSummary {
 }
 
 pub fn read_bookmark_file(path: &Path) -> Result<(Vec<Bookmark>, usize), String> {
+    if !fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 32 * 1024 * 1024) {
+        return Err("Choose a regular bookmarks file no larger than 32 MiB.".to_owned());
+    }
     let bytes = fs::read(path).map_err(|_| "The selected file could not be read. Close the source browser if it is holding the file open, then try again.".to_owned())?;
     if bytes.len() > 32 * 1024 * 1024 {
         return Err("The selected bookmarks file is larger than 32 MiB.".into());

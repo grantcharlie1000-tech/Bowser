@@ -79,6 +79,23 @@ pub struct BrowserProfile {
     pub bookmarks: Option<PathBuf>,
 }
 
+/// The browsers the welcome's Import step offers (docs/design/welcome.md): the wire key, the name the
+/// importer finds them under (`import::detect_browser_profiles`), in the order tried, and the name to show.
+pub(crate) const BROWSERS: [(&str, &[&str], &str); 7] = [
+    ("chrome", &["Chrome"], "Chrome"),
+    ("edge", &["Edge"], "Edge"),
+    ("brave", &["Brave"], "Brave"),
+    ("firefox", &["Firefox"], "Firefox"),
+    ("opera", &["Opera", "Opera GX"], "Opera"),
+    ("vivaldi", &["Vivaldi"], "Vivaldi"),
+    ("helium", &["Helium"], "Helium"),
+];
+#[cfg(target_os="linux")]
+mod linux;
+#[cfg(target_os="linux")]
+pub use linux::detect_browser_profiles;
+
+#[cfg(not(target_os="linux"))]
 pub fn detect_browser_profiles() -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {

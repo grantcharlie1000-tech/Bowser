@@ -85,17 +85,7 @@ pub fn open(owner: HWND) -> windows::core::Result<()> {
     }
 }
 
-/// The browsers the welcome's Import step offers (docs/design/welcome.md): the wire key, the name the
-/// importer finds them under (`import::detect_browser_profiles`), in the order tried, and the name to show.
-pub(crate) const BROWSERS: [(&str, &[&str], &str); 7] = [
-    ("chrome", &["Chrome"], "Chrome"),
-    ("edge", &["Edge"], "Edge"),
-    ("brave", &["Brave"], "Brave"),
-    ("firefox", &["Firefox"], "Firefox"),
-    ("opera", &["Opera", "Opera GX"], "Opera"),
-    ("vivaldi", &["Vivaldi"], "Vivaldi"),
-    ("helium", &["Helium"], "Helium"),
-];
+use crate::import::BROWSERS;
 
 /// One click on the welcome's Import step: imports `browser`'s bookmarks (and, for Chromium
 /// browsers, its search setting) straight from the profile this PC has, with no native menu or

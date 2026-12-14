@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 #[derive(Default)]
 pub(in crate::linux::browser::pages) struct Page {
     state: RefCell<State>,
-    pending: RefCell<VecDeque<Action>>,
+    pending: RefCell<VecDeque<(Action, Option<PathBuf>)>>,
     busy: Cell<bool>,
 }
 
@@ -40,10 +40,24 @@ impl Page {
     }
 
     pub(super) fn command(self: &Rc<Self>, w: &Rc<Browser>, view: &WebView, action: Action) {
+        self.enqueue(w, view, action, None)
+    }
+
+    pub(super) fn import_file(self: &Rc<Self>, w: &Rc<Browser>, view: &WebView, path: PathBuf) {
+        self.enqueue(w, view, Action::Import, Some(path))
+    }
+
+    fn enqueue(
+        self: &Rc<Self>,
+        w: &Rc<Browser>,
+        view: &WebView,
+        action: Action,
+        path: Option<PathBuf>,
+    ) {
         if self.pending.borrow().len() >= 32 {
             return;
         }
-        self.pending.borrow_mut().push_back(action);
+        self.pending.borrow_mut().push_back((action, path));
         if self.busy.replace(true) {
             return;
         }
@@ -60,9 +74,11 @@ impl Page {
                         break;
                     }
                     let item = page.pending.borrow_mut().pop_front();
-                    let Some(action) = item else { break };
+                    let Some((action, picked)) = item else { break };
                     let guest = w.shared.profile.is_guest();
-                    let file = if !guest && matches!(action, Action::Import | Action::Export) {
+                    let file = if picked.is_some() {
+                        picked
+                    } else if !guest && matches!(action, Action::Import | Action::Export) {
                         let Some(path) = csv_path(&w, matches!(action, Action::Export)).await
                         else {
                             continue;

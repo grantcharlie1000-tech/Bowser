@@ -351,7 +351,16 @@ impl Shared {
                     _ => {}
                 }
             }
-            browser.show_active();
+            if primary
+                && self.ui.is_some()
+                && self.profile.import_offer_pending()
+                && browser.url().is_empty()
+            {
+                let _ = self.profile.remember_import_offer_choice();
+                browser.open_settings(internal_page::Section::Welcome);
+            } else {
+                browser.show_active();
+            }
         }
         Ok(())
     }

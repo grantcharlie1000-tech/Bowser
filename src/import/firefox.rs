@@ -1,13 +1,14 @@
 //! Reader for Firefox's automatic `bookmarkbackups/*.jsonlz4` exports.
 
+#[cfg(windows)]
+use std::{io,os::windows::fs::OpenOptionsExt};
 use std::{
-    fs, io,
-    os::windows::fs::OpenOptionsExt,
+    fs,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
-use crate::extensions::json::{self, Value};
+use crate::manifest_json::{self as json, Value};
 
 use super::{Bookmark, validate_bookmark};
 
@@ -187,8 +188,12 @@ pub fn newest_backup(profile: &Path) -> Option<PathBuf> {
 }
 
 pub fn read_backup(path: &Path) -> Result<(Vec<Bookmark>, usize), String> {
+    if !fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 32 * 1024 * 1024) {
+        return Err("Choose a regular Firefox bookmark backup no larger than 32 MiB.".to_owned());
+    }
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
+        #[cfg(windows)]
         Err(error) if matches!(error.raw_os_error(), Some(32 | 33)) => {
             let profile = crate::profile::active()
                 .map_err(|_| "Firefox backup is locked and no private Bowser temp folder is available.")?;

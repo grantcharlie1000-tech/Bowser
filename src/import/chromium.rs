@@ -1,7 +1,7 @@
 //! Read Chromium's JSON Bookmarks file without opening or modifying browser databases.
 
 use super::{Bookmark, validate_bookmark};
-use crate::extensions::json::{self, Value};
+use crate::manifest_json::{self as json, Value};
 use crate::navigation::SearchEngine;
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;

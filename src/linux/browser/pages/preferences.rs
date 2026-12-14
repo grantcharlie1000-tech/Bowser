@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod files;
+mod migration;
 pub(super) mod passwords;
 mod profile_manager;
 
@@ -266,6 +267,8 @@ impl Browser {
                     self.changed();
                     ui::send(view, &[wire::go_json(section)]);
                 }
+                Action::Import => self.start_import(view, vault, None),
+                Action::ImportFrom(browser) => self.start_import(view, vault, Some(browser)),
                 Action::Privacy => self.privacy_dialog(),
                 Action::OpenToolbar => self.dock_panel("toolbar"),
                 Action::Refresh => self.settings_snapshot(view, Ack::None, ""),
@@ -412,8 +415,14 @@ impl Browser {
                 workspace_rules::remove(&mut rules, &site);
                 workspace_rules::save(p.root(), &rules).map_err(|e| e.to_string())
             }
-            Action::WelcomeDone => {
-                self.new_tab(false);
+            Action::WelcomeDone
+                if internal_page::parse_input(&self.url())
+                    == Some(InternalPage::Settings(Some(Section::Welcome))) =>
+            {
+                let _ = p.remember_import_offer_choice();
+                let id = self.active();
+                self.model.borrow_mut().tabs.set_url(id, None);
+                self.switch();
                 Ok(())
             }
             _ => Err("This option is unavailable.".into()),

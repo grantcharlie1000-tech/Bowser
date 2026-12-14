@@ -283,6 +283,43 @@ def update_test(root, base):
     print("Update activation, excluded launches and corrupt file fallback passed", flush=True)
 
 
+def welcome_test(root, base):
+    data = root / "First run"
+    data.mkdir()
+    (data / "settings.txt").write_text("bookmarks_bar=always\n")
+    (data / "keybindings.txt").write_text("bowser-keys-v1\nbind\tsettings\tCtrl+Shift+Y\n")
+    config = root / "config"
+    chrome = config / "google-chrome" / "Default"
+    chrome.mkdir(parents=True)
+    page = {"type": "url", "name": "Saved on Linux", "url": base + "/page.html"}
+    (chrome / "Bookmarks").write_text(json.dumps({"roots": {"bookmark_bar": {
+        "type": "folder", "name": "Bookmarks", "children": [page]
+    }}}))
+    (chrome / "Preferences").write_text(json.dumps({"default_search_provider": {"keyword": "google.com"}}))
+    env = {**os.environ, "XDG_CONFIG_HOME": str(config)}
+    with start("--data-dir", data, env=env) as proc:
+        window(proc, "Welcome to Bowser")
+        press_control("Get started")
+        accessible("Chrome")
+        time.sleep(1.3)  # The browser logos move into position on the first step.
+        press_control("Chrome")
+        marks = data / "bookmarks-v2.txt"
+        until(lambda: marks.exists() and "Saved on Linux" in marks.read_text(), "Chrome bookmark")
+        until(lambda: "search_engine=google" in (data / "settings.txt").read_text(), "search preference")
+        press_control("Skip setup")
+        window(proc, "New tab")
+        key("ctrl+shift+w")
+    with start("--data-dir", data, env=env) as proc:
+        window(proc, "New tab")
+        press_control("Bookmarks")
+        press_control("Saved on Linux")
+        window(proc, "Agent fixture")
+        key("ctrl+shift+y")
+        window(proc, "Settings")
+        key("ctrl+shift+w")
+    print("First run, browser import, bookmarks bar and custom shortcut passed", flush=True)
+
+
 def settings_test(root, base):
     data = root / "Preferences"
     data.mkdir()
@@ -432,6 +469,8 @@ if __name__ == "__main__":
         url = f"http://127.0.0.1:{server.server_port}"
         agent_test(Path(temp), url)
         update_test(Path(temp), url)
+        if not NATIVE:
+            welcome_test(Path(temp), url)
         settings_test(Path(temp), url)
         desktop_test(Path(temp), url)
         server.shutdown()
