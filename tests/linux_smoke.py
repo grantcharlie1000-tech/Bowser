@@ -378,6 +378,10 @@ def accessible(name, role=None, visible=True):
     from gi.repository import Atspi, GLib
     Atspi.init()
     desktop = Atspi.get_desktop(0)
+    # The same AT-SPI role is named "push button" or "button" across releases.
+    role_id = None
+    if role:
+        role_id = Atspi.Role.PUSH_BUTTON if role == "button" else getattr(Atspi.Role, role.upper().replace(" ", "_"))
 
     def find(node, depth=0):
         if not node or depth > 30:
@@ -385,7 +389,7 @@ def accessible(name, role=None, visible=True):
         try:
             label = node.get_name() or ""
             matches = name.fullmatch(label) if isinstance(name, re.Pattern) else label == name
-            if matches and (not role or node.get_role_name() == role):
+            if matches and (role_id is None or node.get_role() == role_id):
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
                     return rect.x + rect.width // 2, rect.y + rect.height // 2

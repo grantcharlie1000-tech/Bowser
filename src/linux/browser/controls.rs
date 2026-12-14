@@ -134,6 +134,11 @@ impl Surface {
             view.set_margin_start(10);
         }
         parent.add_overlay(&view);
+        // GTK 4.14 must initialise the rooted view's accessibility context
+        // before WebKit attaches its document. Keep input on the native
+        // controls until both HTML surfaces have finished loading.
+        view.set_can_focus(false);
+        view.set_focusable(true);
         let weak = Rc::downgrade(w);
         view.connect_web_process_terminated(move |_, _| {
             if let Some(w) = weak.upgrade() {
@@ -348,6 +353,7 @@ impl Browser {
         for surface in [&c.toolbar, &c.tabs] {
             surface.view.set_opacity(1.);
             surface.view.set_can_target(true);
+            surface.view.set_can_focus(true);
         }
         self.layout_controls();
         self.toolbar.set_visible(false);
