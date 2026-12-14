@@ -477,6 +477,88 @@ def hover_test(root, base):
     print("Tab group editor, colour, member selection, process memory and cleanup passed", flush=True)
 
 
+def autohide_test(root, base):
+    data = root / "Toolbar layout"
+    data.mkdir()
+    prefs = data / "settings.txt"
+    (data / "import-offer.txt").write_text("answered\n")
+
+    def size():
+        result = re.match(r"Panel [1-4] (\d+)x(\d+)", xdo("getwindowname", wid))
+        return tuple(map(int, result.groups())) if result else (0, 0)
+
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = window(proc, "Panel 1 ")
+        accessible("Address and search bar", "entry")
+        time.sleep(0.4)
+        w, h = size()
+        xdo("mousemove", "500", "340")
+        key("ctrl+F11")
+        until(lambda: size()[1] > h + 65 and "frameless=true" in prefs.read_text(), "hide chrome")
+        large = size()
+        xdo("mousemove", "240", "3")
+        time.sleep(0.55)
+        press_control("Address and search bar", "entry")
+        assert size() == large
+        xdo("mousemove", "500", "340")
+        key("ctrl+a")
+        xdo("type", "--delay", "3", "--", base + "/tile2")
+        key("Return")
+        window(proc, "Panel 2 ")
+        time.sleep(0.9)
+        assert size() == large
+        visit(base + "/tile3")
+        window(proc, "Panel 3 ")
+        assert size() == large
+        key("ctrl+F11")
+        until(lambda: size() == (w, h) and "frameless=false" in prefs.read_text(), "pin chrome")
+        key("ctrl+shift+w")
+    print("Toolbar auto-hide, edge reveal, keyboard focus and stable document size passed")
+
+
+def layout_test(root, base):
+    data = root / "Compact sidebar"
+    data.mkdir()
+    prefs = data / "settings.txt"
+    prefs.write_text("tab_layout=vertical-right\nsidebar_collapsed=true\nsidebar_width=246\n")
+    (data / "import-offer.txt").write_text("answered\n")
+
+    def width():
+        match = re.match(r"Panel 1 (\d+)x", xdo("getwindowname", wid))
+        return int(match[1]) if match else 0
+
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = window(proc, "Panel 1 ")
+        full = until(width, "full page width")
+        xdo("mousemove", "1156", "340")
+        accessible("Keep the sidebar open")
+        time.sleep(0.35)
+        assert width() == full
+        press_control("Keep the sidebar open")
+        until(lambda: width() == full - 246, "pin vertical tabs and toolbar")
+        assert "sidebar_collapsed=false" in prefs.read_text()
+        x, y = accessible("Address and search bar", "entry")
+        assert x > 870 and 50 < y < 150
+        press_control("Hide the sidebar until the pointer reaches the edge")
+        until(lambda: width() == full, "unpin vertical tabs")
+        xdo("mousemove", "520", "422")
+        visit(base + "/tile2")
+        window(proc, "Panel 2 ")
+        key("ctrl+shift+w")
+    prefs.write_text("tab_layout=single-row\n")
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = window(proc, "Panel 1 ")
+        entry = accessible("Address and search bar", "entry")
+        tab = accessible(re.compile("Panel 1 .*"), "page tab")
+        assert abs(entry[1] - tab[1]) < 12 and entry[0] < tab[0]
+        xdo("windowsize", wid, "735", "640")
+        until(lambda: 600 < width() < 735, "resize single row")
+        visit(base + "/tile2")
+        window(proc, "Panel 2 ")
+        key("ctrl+shift+w")
+    print("Compact and pinned sidebar, single row and window resize passed", flush=True)
+
+
 def tiling_test(root, base):
     data = root / "Pane restore"
     data.mkdir()
@@ -676,6 +758,8 @@ if __name__ == "__main__":
         if not NATIVE:
             welcome_test(Path(temp), url)
             hover_test(Path(temp), url)
+            autohide_test(Path(temp), url)
+            layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
         settings_test(Path(temp), url)
         reading_test(Path(temp), url)

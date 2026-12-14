@@ -30,6 +30,7 @@ use url::Url;
 use webkit6::{LoadEvent, NetworkSession, WebView, gio, glib, gtk, prelude::*};
 
 mod autofill;
+mod autohide;
 mod bookmark_bar;
 mod capture;
 mod commands;
@@ -402,8 +403,8 @@ struct Browser {
     bookmark_bar: bookmark_bar::Bar,
     pages: pages::Pages,
     dock: dock::Dock,
-    page_area: gtk::Box,
-    viewport: gtk::Box,
+    chrome: autohide::Chrome,
+    viewport: gtk::Overlay,
     icons: RefCell<HashMap<TabId, Vec<u8>>>,
     feeds: RefCell<HashMap<TabId, crate::feeds::discover::PageFeeds>>,
     tab_zoom: RefCell<HashMap<TabId, u16>>,
@@ -417,7 +418,6 @@ struct Browser {
     toolbar: gtk::Box,
     tabs: gtk::Box,
     strip: gtk::ScrolledWindow,
-    body: gtk::Box,
     stack: gtk::Stack,
     split: gtk::Paned,
     page_layer: gtk::Overlay,
@@ -492,18 +492,18 @@ impl Browser {
             .hexpand(true)
             .vexpand(true)
             .build();
-        let body = gtk::Box::new(Vertical, 0);
-        let page_area = gtk::Box::new(Vertical, 0);
-        let viewport = gtk::Box::new(Horizontal, 0);
         stack.add_named(&gtk::Box::new(Vertical, 0), Some("page"));
         let page_layer = gtk::Overlay::builder()
+            .overflow(gtk::Overflow::Hidden)
             .child(&split)
             .hexpand(true)
             .vexpand(true)
             .build();
-        viewport.append(&page_layer);
-        page_area.append(&viewport);
-        body.append(&page_area);
+        let viewport = gtk::Overlay::builder()
+            .child(&page_layer)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
         let status = gtk::Label::builder().visible(false).wrap(true).build();
         status.add_css_class("bowser-status");
         let find = gtk::SearchEntry::builder()
@@ -519,18 +519,18 @@ impl Browser {
         let header = gtk::Box::new(Horizontal, 0);
         header.append(&address_host);
         if shared.ui.is_some() {
-            let controls = gtk::WindowControls::new(gtk::PackType::End);
-            controls.set_decoration_layout(Some(":minimize,maximize,close"));
-            header.append(&controls);
             header.add_css_class("bowser-header");
-            window.set_titlebar(Some(&header));
-        } else {
-            root.append(&header);
+            // Use GTK client-side window decoration, keeping the interactive
+            // title row in the overlay so it can slide over fullscreen pages.
+            let empty = gtk::Box::new(Horizontal, 0);
+            empty.set_visible(false);
+            window.set_titlebar(Some(&empty));
         }
         root.append(&find);
         root.append(&status);
-        root.append(&body);
+        root.append(&viewport);
         let overlay = gtk::Overlay::builder().child(&root).build();
+        let chrome = autohide::Chrome::new(&overlay, &root, &header, &tab_host, &window);
         window.set_child(Some(&overlay));
         let this = Rc::new(Self {
             shared,
@@ -546,7 +546,7 @@ impl Browser {
             bookmark_bar: bookmark_bar::Bar::default(),
             pages: pages::Pages::default(),
             dock: Default::default(),
-            page_area,
+            chrome,
             viewport,
             tab_zoom: RefCell::default(),
             reading: RefCell::default(),
@@ -559,7 +559,6 @@ impl Browser {
             toolbar,
             tabs,
             strip,
-            body,
             stack,
             split,
             page_layer,
@@ -585,6 +584,7 @@ impl Browser {
         this.connect_divider(&this.split, false);
         this.connect_page_layer();
         this.connect_controls();
+        this.connect_auto_hide();
         this.layout();
         this
     }
@@ -732,9 +732,6 @@ impl Browser {
         } else {
             gtk::Align::Start
         });
-        self.body
-            .set_orientation(if vertical { Horizontal } else { Vertical });
-        // A tab button expands inside its row, but the strip must not share the page's space.
         self.tab_host.set_hexpand(!vertical);
         self.tab_host.set_vexpand(vertical);
         self.strip.set_policy(
@@ -764,19 +761,12 @@ impl Browser {
         });
         self.strip
             .set_min_content_height(if vertical { -1 } else { 46 });
-        if self.tab_host.parent().is_none() {
-            self.body.prepend(&self.tab_host)
-        }
-        if matches!(
-            settings.tab_layout,
-            settings::TabLayout::VerticalRight | settings::TabLayout::TabsBottom
-        ) {
-            self.body
-                .reorder_child_after(&self.tab_host, Some(&self.page_area));
+        if settings.rounded_content_frame {
+            self.page_layer.add_css_class("bowser-rounded")
         } else {
-            self.body
-                .reorder_child_after(&self.tab_host, None::<&gtk::Widget>);
+            self.page_layer.remove_css_class("bowser-rounded")
         }
+        self.reset_bars();
     }
 
     fn active(&self) -> TabId {
@@ -838,7 +828,8 @@ impl Browser {
         self.status.set_visible(!text.is_empty())
     }
 
-    fn focus_address(&self) {
+    fn focus_address(self: &Rc<Self>) {
+        self.reveal_address();
         if self.focus_controls() {
             return;
         }
@@ -1176,6 +1167,9 @@ impl Browser {
 
     fn show_active(self: &Rc<Self>) {
         let id = self.active();
+        if self.chrome.page.get().is_some_and(|owner| owner != id) {
+            self.fullscreen(false);
+        }
         let pair = self.model.borrow().split;
         if self.popout_for(id) || pair.is_some() {
             self.stop_video();
@@ -1472,7 +1466,7 @@ impl Browser {
                 if id != w.active() || w.popout_for(id) {
                     return true;
                 }
-                w.fullscreen(true);
+                w.set_page_fullscreen(id, true);
                 false
             }
         ));
@@ -1482,7 +1476,7 @@ impl Browser {
             #[upgrade_or]
             false,
             move |_| {
-                w.fullscreen(false);
+                w.set_page_fullscreen(id, false);
                 false
             }
         ));
@@ -1535,16 +1529,6 @@ impl Browser {
         }
         self.update(id, false);
         self.changed();
-    }
-
-    fn fullscreen(&self, on: bool) {
-        self.header.set_visible(!on);
-        self.tab_host.set_visible(!on);
-        if on {
-            self.window.fullscreen()
-        } else {
-            self.window.unfullscreen()
-        }
     }
 
     fn end_find(&self) {
@@ -1607,7 +1591,7 @@ impl Browser {
                     }
                 });
             }
-            "fullscreen" => self.fullscreen(!self.window.is_fullscreen()),
+            "fullscreen" => self.fullscreen(!self.in_fullscreen()),
             "settings" | "history" | "downloads" => {
                 let url = Url::parse(&format!("bowser://{key}")).unwrap();
                 let existing = self
@@ -1687,7 +1671,7 @@ impl Browser {
             "escape" => {
                 self.message("");
                 self.end_find();
-                if self.window.is_fullscreen() {
+                if self.in_fullscreen() {
                     self.fullscreen(false)
                 }
                 self.update(id, true);

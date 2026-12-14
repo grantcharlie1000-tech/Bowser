@@ -26,7 +26,7 @@ impl Browser {
             .is_some_and(|c| c.suggestions.current.get().is_some())
     }
     fn suggestion_width(&self) -> i32 {
-        (self.address_host.width() - 110).clamp(140, 624)
+        (self.address_host.width() - 110).clamp(240, 624)
     }
 
     fn suggestion_view(self: &Rc<Self>, state: &Suggestions) {
@@ -69,10 +69,29 @@ impl Browser {
                             } else {
                                 (w.address_host.width() - width) / 2
                             };
-                            v.set_margin_start(left.clamp(0, (w.overlay.width() - width).max(0)));
+                            let Some(anchor) = w.address_host.compute_bounds(&w.overlay) else {
+                                return;
+                            };
+                            let bottom = anchor.y() as i32 > w.overlay.height() / 2;
+                            let edge = if bottom {
+                                w.overlay.height() - anchor.y() as i32
+                            } else {
+                                (anchor.y() + anchor.height()).ceil() as i32
+                            };
+                            v.set_valign(if bottom {
+                                gtk::Align::End
+                            } else {
+                                gtk::Align::Start
+                            });
+                            v.set_margin_top(if bottom { 0 } else { edge.max(0) });
+                            v.set_margin_bottom(if bottom { edge.max(0) } else { 0 });
+                            v.set_margin_start(
+                                (left + anchor.x() as i32)
+                                    .clamp(0, (w.overlay.width() - width).max(0)),
+                            );
                             v.set_size_request(
                                 width,
-                                i32::from(h).clamp(1, (w.overlay.height() - 8).max(80)),
+                                i32::from(h).clamp(1, (w.overlay.height() - edge - 8).max(80)),
                             );
                             v.set_can_target(true);
                             v.set_opacity(1.);

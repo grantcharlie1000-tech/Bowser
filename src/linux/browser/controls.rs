@@ -177,15 +177,25 @@ impl Browser {
         );
     }
 
+    pub(super) fn html_controls(&self) -> bool {
+        self.controls.get().is_some_and(Controls::live)
+    }
+
+    pub(super) fn loading_controls(&self) -> bool {
+        self.controls.get().is_some_and(|c| !c.presented.get())
+    }
+
     fn native_controls(&self) {
         let Some(c) = self.controls.get() else { return };
         for surface in [&c.toolbar, &c.tabs] {
             surface.session.borrow_mut().fail();
             surface.view.set_visible(false);
         }
+        c.presented.set(true);
         c.add.set_visible(false);
         self.toolbar.set_visible(true);
         self.strip.set_visible(true);
+        self.chrome_layout(false);
         eprintln!("Bowser: using native GTK controls because the HTML controls are unavailable.");
     }
 
@@ -282,9 +292,11 @@ impl Browser {
         self.layout_controls();
         self.toolbar.set_visible(false);
         self.strip.set_visible(false);
+        self.chrome_layout(false);
         self.refresh_controls();
         // Preserve typing when GTK has already accepted the first keystrokes.
         if edit {
+            self.reveal_address();
             c.toolbar.view.grab_focus();
             let len = typed.encode_utf16().count();
             let (start, end) = self
@@ -301,6 +313,13 @@ impl Browser {
         }
         if cfg!(debug_assertions) && std::env::var_os("BOWSER_UI_DEBUG").is_some() {
             eprintln!("Bowser: HTML controls ready");
+        }
+    }
+
+    pub(super) fn stack_toolbar(&self, zen: bool) {
+        if let Some(c) = self.controls.get() {
+            c.toolbar.view.set_height_request(if zen { 76 } else { 30 });
+            c.toolbar.view.set_margin_end(if zen { 10 } else { 0 });
         }
     }
 

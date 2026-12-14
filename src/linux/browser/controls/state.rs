@@ -69,7 +69,7 @@ impl Browser {
             private: self.private(self.active()),
             reader,
             translate,
-            font_scale: settings.font_size.scale_percent(),
+            font_scale: crate::layout_prefs::chrome_scale_percent(&settings),
             ui_font: settings.ui_font.clone(),
             density: settings.ui_density,
             compact_menus: settings.compact_menus,
@@ -166,8 +166,8 @@ impl Browser {
                     settings::TabLayout::Vertical | settings::TabLayout::VerticalRight => {
                         wire::LayoutMode::Vertical {
                             right: s.tab_layout == settings::TabLayout::VerticalRight,
-                            rail: false,
-                            float: false,
+                            rail: s.sidebar_collapsed,
+                            float: self.floating_sidebar(),
                         }
                     }
                     _ => wire::LayoutMode::Horizontal {

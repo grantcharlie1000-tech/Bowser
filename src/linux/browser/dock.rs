@@ -92,7 +92,9 @@ impl Browser {
     }
     fn close_dock(&self) {
         if let Some((_, view)) = self.dock.current.take() {
-            self.viewport.remove(&view);
+            self.viewport.remove_overlay(&view);
+            self.page_layer.set_margin_start(0);
+            self.page_layer.set_margin_end(0);
             self.refresh_controls();
         }
     }
@@ -102,19 +104,25 @@ impl Browser {
             return;
         };
         let s = self.shared.settings.borrow();
-        let position =
-            settings::SidePanelPosition::placed(s.side_panel_position, s.tab_layout, true);
-        view.set_size_request(
-            i32::from(s.side_panel_width).clamp(260, (self.window.width() / 2).max(320)),
-            -1,
+        let position = settings::SidePanelPosition::placed(
+            s.side_panel_position,
+            s.tab_layout,
+            s.tab_bar_visible,
         );
-        if position == settings::SidePanelPosition::Left {
-            self.viewport
-                .reorder_child_after(&view, None::<&gtk::Widget>);
+        let left = position == settings::SidePanelPosition::Left;
+        let width = i32::from(s.side_panel_width).clamp(260, (self.window.width() / 2).max(320));
+        let reserve = if self.floating_panel() { 0 } else { width };
+        view.set_visible(self.chrome.page.get().is_none());
+        view.set_size_request(width, -1);
+        view.set_halign(if left {
+            gtk::Align::Start
         } else {
-            self.viewport
-                .reorder_child_after(&view, Some(&self.page_layer))
-        }
+            gtk::Align::End
+        });
+        self.page_layer
+            .set_margin_start(if left { reserve } else { 0 });
+        self.page_layer
+            .set_margin_end(if left { 0 } else { reserve });
         view.set_hexpand(false);
         view.set_vexpand(true);
         if self.dock_view("app").is_none() {
@@ -200,7 +208,7 @@ impl Browser {
                 }
             ),
         );
-        self.viewport.append(&view);
+        self.viewport.add_overlay(&view);
         self.dock.current.replace(Some((kind, view.clone())));
         self.panel_layout();
         view.grab_focus();

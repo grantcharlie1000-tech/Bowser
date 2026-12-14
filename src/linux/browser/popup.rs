@@ -56,9 +56,9 @@ impl Browser {
             return;
         };
         self.close_popup();
-        let (x, y) = self.pointer().map_or((0, 0), |(_, _, x, y)| {
-            (x as i32 - width / 2, y as i32 - self.header.height())
-        });
+        let (x, y) = self
+            .pointer()
+            .map_or((0, 0), |(_, _, x, y)| (x as i32 - width / 2, y as i32));
         let pop = self.popup_backdrop();
         let view = context.view(
             assets::POPUP_START_URL,

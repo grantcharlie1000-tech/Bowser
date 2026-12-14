@@ -284,7 +284,7 @@ impl Browser {
             ),
         );
         self.close_dock();
-        self.viewport.append(&v);
+        self.viewport.add_overlay(&v);
         self.dock.current.replace(Some(("app", v.clone())));
         self.panel_layout();
         v.load_uri(&app.url);

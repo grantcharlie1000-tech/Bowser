@@ -146,7 +146,7 @@ impl Browser {
         let (anchor_x, anchor_y) = self
             .pointer()
             .map_or((self.overlay.width(), 0), |(_, _, x, y)| {
-                (x as i32, y as i32 - self.header.height())
+                (x as i32, y as i32)
             });
         let bounds = Rc::new(Cell::new(gdk::Rectangle::new(
             0,
@@ -337,6 +337,8 @@ impl Browser {
             ),
             submenu("Tab groups", "tab-group", self.group_options(self.active())),
             submenu("Workspaces", "workspace", spaces),
+            item("toggle-auto-hide", "Auto-hide interface", "eye-off")
+                .checked(self.shared.settings.borrow().frameless),
             item("toggle-split", "Split view", "split-view")
                 .checked(self.model.borrow().split.is_some()),
             self.tile_commands(),

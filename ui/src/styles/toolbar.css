@@ -1072,6 +1072,13 @@ html[data-scheme="dark"] #app {
     height: var(--bw-toolbar-h);
   }
 
+  #app:not(.placed) .actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: var(--bw-toolbar-h);
+  }
+
   #app.placed .actions {
     top: 0;
     height: var(--bw-toolbar-h);

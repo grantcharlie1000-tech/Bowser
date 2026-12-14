@@ -42,6 +42,10 @@ impl Hover {
         self.thumbs.borrow_mut().remove(&id);
     }
 
+    pub(super) fn engaged(&self) -> bool {
+        self.inside.get() || self.editing.get()
+    }
+
     pub(super) fn clear_images(&self) {
         self.thumbs.borrow_mut().clear();
     }

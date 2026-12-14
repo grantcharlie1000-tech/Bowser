@@ -236,6 +236,14 @@ impl Browser {
         let tile_look =
             old.tabs.tile_tight != s.tabs.tile_tight || old.tabs.tile_titles != s.tabs.tile_titles;
         let layout = old.tab_layout != s.tab_layout
+            || old.tab_bar_visible != s.tab_bar_visible
+            || old.address_bar_position != s.address_bar_position
+            || old.address_bar_visible != s.address_bar_visible
+            || old.show_title_bar != s.show_title_bar
+            || old.frameless != s.frameless
+            || old.auto_hide != s.auto_hide
+            || old.address.bar_position != s.address.bar_position
+            || old.rounded_content_frame != s.rounded_content_frame
             || old.sidebar_width != s.sidebar_width
             || old.sidebar_collapsed != s.sidebar_collapsed
             || old.tabs != s.tabs

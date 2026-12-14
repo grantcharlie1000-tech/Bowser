@@ -56,7 +56,7 @@ impl Browser {
         if self.popup.borrow().is_some() {
             self.close_popup();
         }
-        if self.window.is_fullscreen() {
+        if self.in_fullscreen() {
             return self.message("Leave full screen first.");
         }
         let url = view.uri();

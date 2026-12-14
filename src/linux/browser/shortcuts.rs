@@ -403,9 +403,9 @@ impl Browser {
             "closed-tabs" => return self.closed_menu(),
             "qr-code" => return self.address_dialog(true),
             "toggle-address-bar" => {
-                self.header.set_visible(!self.header.is_visible());
-                return;
+                return self.change_setting(|s| s.address.bar_show = !s.address.bar_show);
             }
+            "toggle-auto-hide" => return self.change_setting(|s| s.frameless = !s.frameless),
             "note-from-selection" | "note-append-selection" => {
                 return self.selection_note(id == "note-append-selection");
             }

@@ -1,7 +1,7 @@
 //! The shared bookmarks row sits above or below the browser viewport.
 use super::*;
 use crate::{
-    address_settings::{BarDisplay, BarPosition},
+    address_settings::BarDisplay,
     bookmarks::{Bookmark, BookmarkKind, BookmarkStore},
     chrome_host::{
         address_page::{self as bar, BarAction, BarGroup, BarItem},
@@ -110,18 +110,18 @@ impl Browser {
             return;
         };
         let bar = &self.bookmark_bar;
-        let (shown, bottom) = {
+        let shown = {
             let s = self.shared.settings.borrow();
-            let visible = match s.bookmarks_bar {
-                BookmarksBar::Never => false,
-                BookmarksBar::Always => true,
-                BookmarksBar::NewTab => self.url().is_empty(),
-            };
-            (
-                visible && !self.shared.profile.is_guest() && !self.window.is_fullscreen(),
-                s.address.bar_position == BarPosition::Bottom,
-            )
+            !self.shared.profile.is_guest()
+                && match s.bookmarks_bar {
+                    BookmarksBar::Never => false,
+                    BookmarksBar::Always => true,
+                    BookmarksBar::NewTab => self.url().is_empty(),
+                }
         };
+        if self.chrome.has_bookmarks.replace(shown) != shown {
+            self.chrome_layout(false);
+        }
         if !shown {
             if let Some(view) = bar.view.get() {
                 view.set_visible(false)
@@ -157,14 +157,10 @@ impl Browser {
             view.set_height_request(28);
             view.set_hexpand(true);
             view.set_vexpand(false);
-            self.page_area.append(&view);
+            self.chrome.attach_bookmarks(&view);
             view
         });
         view.set_visible(true);
-        if bottom != view.prev_sibling().is_some() {
-            self.page_area
-                .reorder_child_after(view, bottom.then_some(&self.viewport));
-        }
         if !bar.ready.get() {
             return;
         }
