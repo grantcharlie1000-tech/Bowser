@@ -53,6 +53,7 @@ mod preferences;
 mod privacy;
 mod reading;
 mod shortcuts;
+mod tab_drag;
 mod tiling;
 mod update_ui;
 mod video;
@@ -393,6 +394,7 @@ impl Shared {
 
 struct Browser {
     tiles: tiling::Tiles,
+    dragging: RefCell<Option<Rc<tab_drag::Ghost>>>,
     hover: hover::Hover,
     lifecycle: lifecycle::Lifecycle,
     player: RefCell<Option<video::Player>>,
@@ -536,6 +538,7 @@ impl Browser {
             shared,
             window,
             tiles: tiling::Tiles::default(),
+            dragging: RefCell::default(),
             hover: Default::default(),
             lifecycle: lifecycle::Lifecycle::default(),
             player: RefCell::default(),
@@ -583,6 +586,7 @@ impl Browser {
         this.connect();
         this.connect_divider(&this.split, false);
         this.connect_page_layer();
+        this.connect_ghost();
         this.connect_controls();
         this.connect_auto_hide();
         this.layout();
@@ -1134,6 +1138,7 @@ impl Browser {
         } else {
             self.show_active()
         }
+        self.navigation_started();
         self.update(id, true);
         self.changed();
     }

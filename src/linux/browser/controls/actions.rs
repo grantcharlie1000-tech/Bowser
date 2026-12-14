@@ -51,6 +51,9 @@ impl Browser {
         let visible = self.model.borrow().visible();
         let tab = |id| host::tab_from_wire(id, &visible);
         match cmd {
+            Command::TabDrag(action) if kind == ChromeView::Tabs => {
+                self.tab_drag(&c.tabs.view, action)
+            }
             Command::Split(action) if kind == ChromeView::Tabs => {
                 self.drag_tile(&c.tabs.view, action)
             }

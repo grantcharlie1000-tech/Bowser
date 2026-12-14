@@ -650,6 +650,7 @@ impl Browser {
                 held: self.editing_text()
                     || self.popup.borrow().is_some()
                     || self.suggestions_visible()
+                    || self.dragging.borrow().is_some()
                     || self.hover.engaged(),
             },
         );

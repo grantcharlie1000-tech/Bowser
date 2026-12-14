@@ -548,9 +548,12 @@ def layout_test(root, base):
     prefs.write_text("tab_layout=single-row\n")
     with start("--data-dir", data, base + "/tile1") as proc:
         wid = window(proc, "Panel 1 ")
-        entry = accessible("Address and search bar", "entry")
-        tab = accessible(re.compile("Panel 1 .*"), "page tab")
-        assert abs(entry[1] - tab[1]) < 12 and entry[0] < tab[0]
+        def aligned():
+            entry = accessible("Address and search bar", "entry")
+            tab = accessible(re.compile("Panel 1 .*"), "page tab")
+            return abs(entry[1] - tab[1]) < 12 and entry[0] < tab[0]
+
+        until(aligned, "toolbar and tabs on the same row after the HTML controls load")
         xdo("windowsize", wid, "735", "640")
         until(lambda: 600 < width() < 735, "resize single row")
         visit(base + "/tile2")
@@ -634,6 +637,44 @@ def tiling_test(root, base):
         key("alt+F4")
     assert not saved()
     print("Split chooser, grid, divider resize, keyboard focus and session restore passed", flush=True)
+
+
+def transfer_test(root, base):
+    data = root / "Window transfer"
+    data.mkdir()
+    (data / "import-offer.txt").write_text("answered\n")
+
+    def drag(x):
+        xdo("mousemove", "186", "70", "mousedown", "1")
+        for i, j in [(192, 70), (202, 81), (230, 108), (320, 200), (486, 283), (732, 380), (x, 346)]:
+            xdo("mousemove", str(i), str(j))
+            time.sleep(0.10)
+        # A held tab stays with the pointer, even when held still outside the window.
+        time.sleep(0.45)
+        xdo("mouseup", "1")
+
+    def tabs():
+        return [s for s in (data / "session.txt").read_text().splitlines() if s.startswith("tab\t")]
+
+    with start("--data-dir", data, base + "/tile1") as proc:
+        original = window(proc, "Panel 1 ")
+        key("ctrl+t")
+        visit(base + "/tile2")
+        window(proc, "Panel 2 ")
+        accessible(re.compile("Panel 1 .*"), "page tab")
+        time.sleep(0.35)
+        drag(1210)
+        detached = window(proc, "Panel 1 ")
+        assert detached != original
+        until(lambda: len(tabs()) == 1 and "/tile2" in tabs()[0], "moved tab left its old window")
+        xdo("windowsize", detached, "655", "650")
+        time.sleep(0.7)
+        drag(860)
+        until(lambda: "Panel 1 " in xdo("getwindowname", original), "transfer back to another window")
+        until(lambda: len(tabs()) == 2 and any("/tile1" in t for t in tabs()), "session for transferred tab")
+        window(proc, "Panel 1 ")
+        key("ctrl+shift+w")
+    print("Tab drag to new and existing windows passed", flush=True)
 
 
 def desktop_test(root, base):
@@ -761,6 +802,7 @@ if __name__ == "__main__":
             autohide_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
+            transfer_test(Path(temp), url)
         settings_test(Path(temp), url)
         reading_test(Path(temp), url)
         desktop_test(Path(temp), url)

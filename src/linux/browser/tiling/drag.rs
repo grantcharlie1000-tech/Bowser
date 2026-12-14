@@ -103,6 +103,7 @@ impl Browser {
             view.set_halign(gtk::Align::Start);
             view.set_valign(gtk::Align::Start);
             self.overlay.add_overlay(&view);
+            self.raise_ghost(&view);
             drag.preview.replace(Some(view.clone()));
             view
         };
@@ -136,6 +137,9 @@ impl Browser {
     ) {
         let drag = &self.tiles.drag;
         let tab = |raw| host::tab_from_wire(raw, &self.model.borrow().visible());
+        if let SplitCommand::DragOver { id, x, y } = command {
+            self.track_drop(strip, id, x, y);
+        }
         if !self.shared.settings.borrow().split_edge_drop {
             return self.end_drop();
         }
@@ -186,6 +190,7 @@ impl Browser {
                     && tab(id) == Some(dragged)
                     && let Some(plan) = self.plan_drop(dragged, zone)
                 {
+                    self.accept_drop(id);
                     self.apply_drop(plan);
                 }
             }

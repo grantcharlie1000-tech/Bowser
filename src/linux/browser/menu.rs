@@ -470,6 +470,7 @@ impl Browser {
             item("rename-tab", "Rename tab…", "pencil"),
             self.marker_menu(id),
             item("duplicate", "Duplicate tab", "copy"),
+            item("detach", "Move to new window", "window").enabled(self.can_detach(id)),
             item("hibernate", "Hibernate tab", "pause")
                 .enabled(!self.private(id) && self.views.borrow().contains_key(&id)),
             item("keep-awake", "Never hibernate", "")
@@ -522,6 +523,9 @@ impl Browser {
                 .and_then(crate::chrome::tab_card::Marker::from_id)
             {
                 return w.mark_tab(id, marker);
+            }
+            if action == "detach" {
+                return w.transfer_tab(id, None);
             }
             if action == "toggle-split"
                 && w.active() != id

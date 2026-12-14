@@ -358,6 +358,15 @@ impl Browser {
         });
     }
 
+    pub(super) fn navigation_started(&self) {
+        // A programmatic launch may have just opened and focused a blank tab.
+        if let Some(c) = self.controls.get()
+            && c.editing.replace(false)
+        {
+            self.show_address(false);
+        }
+    }
+
     fn show_address(&self, select: bool) {
         if let Some(c) = self.controls.get()
             && c.live()

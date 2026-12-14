@@ -7,6 +7,22 @@ use crate::{
 };
 use std::{collections::HashSet, time::Instant};
 
+pub(super) async fn may_unload(view: &WebView) -> bool {
+    // Never collect form text. Keep an edited form, an active media
+    // element, or a document we could not inspect alive.
+    view.evaluate_javascript_future(r#"(() => {
+                if (window[Symbol.for('bowser.edited')]) return false;
+                for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended) return false;
+                for (const e of document.querySelectorAll('input,textarea,select')) {
+                    if (e.type === 'hidden') continue;
+                    if (e.type === 'select-one' || e.type === 'select-multiple') {
+                        if (Array.from(e.options).some(o=>o.selected!==o.defaultSelected)) return false;
+                    } else if (e.value!==e.defaultValue || e.checked!==e.defaultChecked) return false;
+                }
+                return true;
+            })()"#,Some(reading::WORLD),None).await.is_ok_and(|v|v.to_boolean())
+}
+
 #[derive(Default)]
 pub(super) struct Lifecycle {
     hidden: RefCell<HashMap<TabId, Instant>>,
@@ -218,19 +234,7 @@ impl Browser {
             #[strong]
             view,
             async move {
-                // Never collect form text. Keep an edited form, an active media
-                // element, or a document we could not inspect alive.
-                let safe=view.evaluate_javascript_future(r#"(() => {
-                if (window[Symbol.for('bowser.edited')]) return false;
-                for (const m of document.querySelectorAll('video,audio')) if (!m.paused && !m.ended) return false;
-                for (const e of document.querySelectorAll('input,textarea,select')) {
-                    if (e.type === 'hidden') continue;
-                    if (e.type === 'select-one' || e.type === 'select-multiple') {
-                        if (Array.from(e.options).some(o=>o.selected!==o.defaultSelected)) return false;
-                    } else if (e.value!==e.defaultValue || e.checked!==e.defaultChecked) return false;
-                }
-                return true;
-            })()"#,Some(reading::WORLD),None).await.is_ok_and(|v|v.to_boolean());
+                let safe = may_unload(&view).await;
                 w.lifecycle.checking.borrow_mut().remove(&id);
                 if w.views.borrow().get(&id) != Some(&view) || view.uri() != url {
                     return;
