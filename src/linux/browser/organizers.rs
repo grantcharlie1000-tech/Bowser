@@ -223,7 +223,6 @@ impl Browser {
         }
         self.unsplit();
         let mut model = self.model.borrow_mut();
-        model.split = None;
         let old = model
             .tabs
             .iter()

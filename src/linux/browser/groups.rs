@@ -266,9 +266,8 @@ impl Browser {
         }
     }
 
-    pub(super) fn group_choices(&self) -> Vec<menu::Item> {
+    pub(super) fn group_choices(&self, id: TabId) -> Vec<menu::Item> {
         use menu::{item, submenu};
-        let id = self.active();
         let current = self.group_for(id);
         let mut targets = vec![];
         let mut keys = vec![];

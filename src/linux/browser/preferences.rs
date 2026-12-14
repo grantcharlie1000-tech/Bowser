@@ -233,6 +233,8 @@ impl Browser {
             self.shared.blocker.borrow_mut().apply_settings(&s);
         }
         let content = blocker || old.spoiler != s.spoiler;
+        let tile_look =
+            old.tabs.tile_tight != s.tabs.tile_tight || old.tabs.tile_titles != s.tabs.tile_titles;
         let layout = old.tab_layout != s.tab_layout
             || old.sidebar_width != s.sidebar_width
             || old.sidebar_collapsed != s.sidebar_collapsed
@@ -274,6 +276,10 @@ impl Browser {
                     .is_some_and(|uri| uri.starts_with("bowser-ui://app/"))
             {
                 crate::linux::ui::send(&view, &[w.view_state().theme_only().to_json()]);
+            }
+            if tile_look && w.model.borrow().split.is_some() {
+                w.detach_tiles();
+                w.show_active();
             }
             if layout {
                 w.audio_policy();

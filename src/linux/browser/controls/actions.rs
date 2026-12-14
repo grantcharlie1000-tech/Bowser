@@ -32,6 +32,9 @@ impl Browser {
         let visible = self.model.borrow().visible();
         let tab = |id| host::tab_from_wire(id, &visible);
         match cmd {
+            Command::Split(action) if kind == ChromeView::Tabs => {
+                self.drag_tile(&c.tabs.view, action)
+            }
             Command::Nav(act) => self.action(match act {
                 NavAction::Back => "back",
                 NavAction::Forward => "forward",
@@ -56,10 +59,10 @@ impl Browser {
             Command::Escape => self.action("escape"),
             Command::Open(OpenTarget::Menu) => self.main_menu(),
             Command::Open(OpenTarget::Site) => self.site_info(),
+            Command::Open(OpenTarget::Split) => self.split_options(),
             Command::Open(action) => self.action(match action {
                 OpenTarget::NewTab => "new",
                 OpenTarget::ZoomReset => "reset",
-                OpenTarget::Split => "split",
                 OpenTarget::Reader => "reader",
                 OpenTarget::Translate => "translate",
                 OpenTarget::Feeds => "feeds",
@@ -125,16 +128,7 @@ impl Browser {
                         self.action("pin")
                     }
                     TabAction::Mute => self.toggle_mute(id),
-                    TabAction::Menu => {
-                        if id != self.active() {
-                            let selected = self.selected.borrow().clone();
-                            self.select(id);
-                            if selected.contains(&id) {
-                                self.selected.replace(selected);
-                            }
-                        }
-                        self.tab_menu(id)
-                    }
+                    TabAction::Menu => self.tab_menu(id),
                     TabAction::DoubleClick => {
                         use crate::tab_options::DoubleClick;
                         let action = self.shared.settings.borrow().tabs.double_click;

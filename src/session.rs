@@ -155,6 +155,48 @@ pub struct SessionSplit {
     pub focused_trail: bool,
 }
 
+impl SessionSplit {
+    /// Missing and private tabs have no saved index. Shrink the layout around the remaining panes.
+    pub fn from_view(mut view: crate::split_view::SplitView, saved: &std::collections::HashMap<crate::tabs::TabId, usize>) -> Option<Self> {
+        use crate::split_view::{Pane, Remains};
+        for tab in view.tabs().collect::<Vec<_>>() {
+            if !saved.contains_key(&tab) && view.contains(tab) {
+                match view.without(tab)? {
+                    Remains::Layout(next) => view = next,
+                    Remains::Single(_) => return None,
+                }
+            }
+        }
+        let trail = view.trail.map(|tab| tab.and_then(|t| saved.get(&t).copied()));
+        Some(Self {
+            left: *saved.get(&view.left)?,
+            right: *saved.get(&view.right)?,
+            focused_left: view.focused.half() == Pane::Left,
+            ratio: view.ratio,
+            stacked: view.orientation.is_stacked(),
+            trail,
+            cross_ratio: view.cross_ratio,
+            focused_trail: view.focused.is_trail() && trail[view.focused.half_index()].is_some(),
+        })
+    }
+
+    pub fn restore(self, ids: &[Option<crate::tabs::TabId>]) -> Option<crate::split_view::SplitView> {
+        use crate::split_view::{Orientation, Pane, SplitView};
+        let tab = |index| ids.get(index).copied().flatten();
+        let focus = if self.focused_left { Pane::Left } else { Pane::Right };
+        let mut view = SplitView::new(tab(self.left)?, tab(self.right)?, focus)?;
+        view.set_ratio(self.ratio);
+        if self.stacked { view.orientation = Orientation::Stacked; }
+        let trail = self.trail.map(|index| index.and_then(tab));
+        if trail.iter().flatten().all(|t| !view.contains(*t)) && (trail[0].is_none() || trail[0] != trail[1]) {
+            view.trail = trail;
+            view.set_cross_ratio(self.cross_ratio);
+            if self.focused_trail { view.focus(view.focused.sibling()); }
+        }
+        Some(view)
+    }
+}
+
 impl Default for SessionSplit {
     /// A side-by-side 50/50 pair of the first two tabs (the cross ratio of a pair is unused, 50).
     fn default() -> Self {

@@ -104,9 +104,10 @@ impl Browser {
         window.set_child(None::<&gtk::Widget>);
         view.set_can_target(true);
         view.set_focusable(true);
-        self.stack.add_child(&view);
+        self.page_layer.add_overlay(&view);
+        view.set_visible(self.active() == id);
         if self.active() == id {
-            self.stack.set_visible_child(&view);
+            self.stack.set_visible_child_name("page");
             view.grab_focus();
         }
         if let Some(page) = self.stack.child_by_name("video") {
@@ -196,7 +197,8 @@ impl Browser {
         gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
         self.stack.set_visible_child(&message);
         restore.grab_focus();
-        self.stack.remove(&view);
+        self.page_layer.remove_overlay(&view);
+        self.display_pages(|_| false);
         gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
         view.set_focusable(false);
         view.set_can_target(false);

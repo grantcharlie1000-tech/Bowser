@@ -92,7 +92,7 @@ impl Browser {
     pub(super) fn in_sight(&self, id: TabId) -> bool {
         let m = self.model.borrow();
         m.tabs.active() == id
-            || m.split.is_some_and(|(a, b)| id == a || id == b)
+            || m.split.is_some_and(|view| view.contains(id))
             || self.popout_for(id)
     }
 

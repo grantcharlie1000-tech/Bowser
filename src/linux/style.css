@@ -17,3 +17,7 @@
   border-radius: 10px;
   box-shadow: 0 3px 16px alpha(black,.22);
 }
+.bowser-tile-title { background: @theme_bg_color; padding: 1px 4px; }
+.bowser-tile-title button { min-height: 22px; padding: 1px 6px; }
+.bowser-tile.active .bowser-tile-title { background: alpha(@theme_selected_bg_color,.18); }
+window.bowser-cutouts { background-color: transparent; background-image: none; }

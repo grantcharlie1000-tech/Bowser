@@ -4,6 +4,7 @@
 //   #app.sidebar (role=none)
 //     .side-top      workspace switcher row + new-tab row (never scrolls)
 //     .side-list     role=tree scroller: group headers, tab rows, pinned separator, empty state
+import { LINUX } from './platform';
 import { send, sendClosedTabs, sendGroupMove, sendRailWheel, sendSide, sendSideHover, sendTabSelection, sendTool, type TabItem, type TabOptsMsg, type TabsMsg } from './protocol';
 import { wheelNotches } from './rail-logic'; // --- tab stacks and workspaces (T10) ---
 import { setTip } from './tooltip';
@@ -923,6 +924,9 @@ export function createSidebarRenderer(root: HTMLElement): {
     try { node.root.setPointerCapture(event.pointerId); } catch { /* window listeners still end the drag */ }
   });
   root.addEventListener('pointermove', (event) => {
+    // WebKitGTK synthesises a buttonless move clamped to the strip just before
+    // pointerup outside it. Keep the last held position for the actual drop.
+    if (LINUX && event.pointerType === 'mouse' && event.buttons === 0) return;
     const current = drag;
     if (!current || current.pointerId !== event.pointerId) return;
     const dx = event.clientX - current.startX;

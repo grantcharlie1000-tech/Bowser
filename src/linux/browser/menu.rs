@@ -248,18 +248,20 @@ impl Browser {
         }
     }
 
-    fn domain(&self) -> Option<DomainKey> {
-        if self.private(self.active()) || self.shared.profile.is_guest() {
+    fn domain(&self, id: TabId) -> Option<DomainKey> {
+        if self.private(id) || self.shared.profile.is_guest() {
             return None;
         }
-        engine::web_url(&self.url())
+        engine::web_url(self.model.borrow().tabs.get(id)?.url.as_deref()?)
             .as_ref()
             .and_then(DomainKey::from_url)
     }
 
-    fn group_options(&self) -> Vec<Item> {
-        let mode = self.domain().map(|d| self.shared.groups.borrow().mode(&d));
-        let mut rows = self.group_choices();
+    fn group_options(&self, id: TabId) -> Vec<Item> {
+        let mode = self
+            .domain(id)
+            .map(|d| self.shared.groups.borrow().mode(&d));
+        let mut rows = self.group_choices(id);
         rows.extend([
             item("group-always", "Always group this site", "")
                 .checked(mode == Some(GroupMode::Always))
@@ -333,10 +335,11 @@ impl Browser {
                     item("bookmark-settings", "Bookmark settings", "settings"),
                 ],
             ),
-            submenu("Tab groups", "tab-group", self.group_options()),
+            submenu("Tab groups", "tab-group", self.group_options(self.active())),
             submenu("Workspaces", "workspace", spaces),
             item("toggle-split", "Split view", "split-view")
                 .checked(self.model.borrow().split.is_some()),
+            self.tile_commands(),
             item("toggle-blocker", "Block ads & trackers", "shield")
                 .checked(self.shared.settings.borrow().blocker_enabled),
             item("reader", "Reader view", "reader").enabled(web),
@@ -401,7 +404,7 @@ impl Browser {
             "bookmark-settings" => self.open_settings(Section::Bookmarks),
             "stack-settings" => self.open_settings(Section::Stacks),
             "group-auto" | "group-always" | "group-never" => {
-                if let Some(domain) = self.domain() {
+                if let Some(domain) = self.domain(self.active()) {
                     let mode = match id {
                         "group-auto" => GroupMode::Auto,
                         "group-always" => GroupMode::Always,
@@ -465,7 +468,7 @@ impl Browser {
             item("rename-tab", "Rename tab…", "pencil"),
             item("duplicate", "Duplicate tab", "copy"),
             item("hibernate", "Hibernate tab", "pause")
-                .enabled(!self.private(id) && self.view().is_some()),
+                .enabled(!self.private(id) && self.views.borrow().contains_key(&id)),
             item("keep-awake", "Never hibernate", "")
                 .enabled(!self.private(id))
                 .checked(
@@ -476,7 +479,8 @@ impl Browser {
                         .is_some_and(|e| e.keep_awake),
                 ),
             item("toggle-split", "Split view", "split-view"),
-            submenu("Tab groups", "tab-group", self.group_options()),
+            self.tile_commands(),
+            submenu("Tab groups", "tab-group", self.group_options(id)),
             item("add-bookmark", "Bookmark this page", "star")
                 .enabled(tab.url.as_deref().and_then(engine::web_url).is_some()),
             separator(),
@@ -509,8 +513,19 @@ impl Browser {
             if w.model.borrow().tabs.get(id).is_none() {
                 return;
             }
+            if action == "toggle-split"
+                && w.active() != id
+                && w.tileable(id)
+                && w.model.borrow().split.is_none()
+            {
+                return w.split_with(Some(id));
+            }
             if w.active() != id {
+                let selected = w.selected.borrow().clone();
                 w.select(id);
+                if selected.contains(&id) {
+                    w.selected.replace(selected);
+                }
             }
             if action == "duplicate" {
                 if let Ok(url) = Url::parse(&w.url()) {

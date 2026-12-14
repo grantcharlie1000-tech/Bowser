@@ -51,6 +51,7 @@ mod preferences;
 mod privacy;
 mod reading;
 mod shortcuts;
+mod tiling;
 mod update_ui;
 mod video;
 
@@ -386,6 +387,7 @@ impl Shared {
 }
 
 struct Browser {
+    tiles: tiling::Tiles,
     lifecycle: lifecycle::Lifecycle,
     player: RefCell<Option<video::Player>>,
     controls: OnceCell<controls::Controls>,
@@ -413,6 +415,7 @@ struct Browser {
     body: gtk::Box,
     stack: gtk::Stack,
     split: gtk::Paned,
+    page_layer: gtk::Overlay,
     address: gtk::Entry,
     back: gtk::Button,
     forward: gtk::Button,
@@ -487,7 +490,13 @@ impl Browser {
         let body = gtk::Box::new(Vertical, 0);
         let page_area = gtk::Box::new(Vertical, 0);
         let viewport = gtk::Box::new(Horizontal, 0);
-        viewport.append(&split);
+        stack.add_named(&gtk::Box::new(Vertical, 0), Some("page"));
+        let page_layer = gtk::Overlay::builder()
+            .child(&split)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        viewport.append(&page_layer);
         page_area.append(&viewport);
         body.append(&page_area);
         let status = gtk::Label::builder().visible(false).wrap(true).build();
@@ -521,6 +530,7 @@ impl Browser {
         let this = Rc::new(Self {
             shared,
             window,
+            tiles: tiling::Tiles::default(),
             lifecycle: lifecycle::Lifecycle::default(),
             player: RefCell::default(),
             controls: OnceCell::new(),
@@ -546,6 +556,7 @@ impl Browser {
             body,
             stack,
             split,
+            page_layer,
             address,
             back,
             forward,
@@ -565,6 +576,8 @@ impl Browser {
             pending_post: RefCell::default(),
         });
         this.connect();
+        this.connect_divider(&this.split, false);
+        this.connect_page_layer();
         this.connect_controls();
         this.layout();
         this
@@ -898,7 +911,7 @@ impl Browser {
             let Some(t) = m.tabs.get(id) else {
                 return;
             };
-            let next = if m.tabs.active() == id {
+            let next = if m.tabs.active() == id && m.split.is_none() {
                 opts::close_target(options, &m.visible(), id, t.opener, &m.recent)
             } else {
                 None
@@ -913,7 +926,6 @@ impl Browser {
             CloseKind::Minimise => return self.hibernate(id),
             CloseKind::Close => {}
         }
-        self.unsplit();
         self.remove_view(id);
         self.tab_zoom.borrow_mut().remove(&id);
         self.model.borrow_mut().close(id);
@@ -924,6 +936,7 @@ impl Browser {
     }
 
     fn switch(self: &Rc<Self>) {
+        self.end_drop();
         self.selected.borrow_mut().clear();
         self.message("");
         if self.private(self.active()) {
@@ -1024,6 +1037,7 @@ impl Browser {
             .extra
             .get(&id)
             .map_or(title, |e| e.display_title(title));
+        self.tile_title(id, title);
         let prefix = if model.private.contains(&id) {
             "Private · "
         } else if tab.pinned {
@@ -1100,6 +1114,9 @@ impl Browser {
             self.follow(id, url, false, false);
             return;
         }
+        if self.tiles.pickers.borrow().contains_key(&id) {
+            self.detach_tiles();
+        }
         self.model.borrow_mut().tabs.set_url(id, Some(url.as_str()));
         if internal_page::is_internal(&url) {
             self.remove_view(id);
@@ -1123,6 +1140,9 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        if self.model.borrow().split.is_some_and(|s| s.contains(id)) || self.tiles.contains(id) {
+            self.detach_tiles();
+        }
         self.lifecycle.forget(id);
         if self.popout_for(id) {
             self.stop_video();
@@ -1133,21 +1153,16 @@ impl Browser {
         self.blocks.borrow_mut().remove(&id);
         let view = self.views.borrow_mut().remove(&id);
         if let Some(view) = view {
-            if self.split.end_child().as_ref() == Some(view.upcast_ref()) {
-                self.split.set_end_child(None::<&gtk::Widget>);
-            } else {
-                self.stack.remove(&view)
-            }
+            self.page_layer.remove_overlay(&view);
             view.stop_loading();
         }
     }
 
     fn unsplit(&self) {
-        if let Some(child) = self.split.end_child() {
-            self.split.set_end_child(None::<&gtk::Widget>);
-            self.stack.add_child(&child);
-        }
-        self.model.borrow_mut().split = None;
+        self.detach_tiles();
+        let mut model = self.model.borrow_mut();
+        model.split = None;
+        model.parked = None;
     }
 
     fn show_active(self: &Rc<Self>) {
@@ -1156,27 +1171,17 @@ impl Browser {
         if self.popout_for(id) || pair.is_some() {
             self.stop_video();
         }
-        if let Some((a, b)) = pair
-            && let Some(left) = self.ensure_view(a)
-            && let Some(right) = self.ensure_view(b)
-        {
-            if self.split.end_child().is_none() {
-                self.stack.remove(&right);
-                self.split.set_end_child(Some(&right));
-                self.split.set_position(self.window.width().max(800) / 2);
+        if !pair.is_some_and(|layout| self.show_tiles(layout)) {
+            self.detach_tiles();
+            if pair.is_some() {
+                self.model.borrow_mut().split = None;
             }
-            self.stack.set_visible_child(&left);
-            if id == a {
-                left.grab_focus();
-            } else {
-                right.grab_focus();
-            }
-        } else {
-            self.unsplit();
             if let Some(view) = self.ensure_view(id) {
-                self.stack.set_visible_child(&view);
+                self.stack.set_visible_child_name("page");
+                self.display_pages(|t| t == id);
                 view.grab_focus();
             } else {
+                self.display_pages(|_| false);
                 if let Some(old) = self.stack.child_by_name("internal") {
                     self.stack.remove(&old)
                 }
@@ -1441,10 +1446,8 @@ impl Browser {
             #[weak(rename_to=w)]
             self,
             move |v| {
-                if v.has_focus() && w.active() != id && w.model.borrow().split.is_some() {
-                    w.model.borrow_mut().select(id);
-                    w.sync();
-                    w.changed();
+                if v.has_focus() {
+                    w.pane_focus(id);
                 }
             }
         ));
@@ -1472,7 +1475,8 @@ impl Browser {
             }
         ));
         self.views.borrow_mut().insert(id, view.clone());
-        self.stack.add_child(&view);
+        view.set_visible(false);
+        self.page_layer.add_overlay(&view);
         view.connect_is_playing_audio_notify(glib::clone!(
             #[weak(rename_to=w)]
             self,
@@ -1581,23 +1585,7 @@ impl Browser {
                 self.sync();
                 self.changed();
             }
-            "split" => {
-                let visible = self.model.borrow().visible();
-                if self.model.borrow().split.is_some() {
-                    self.unsplit();
-                    self.show_active()
-                } else if view.is_some()
-                    && let Some(other) = visible
-                        .into_iter()
-                        .find(|&t| t != id && self.ensure_view(t).is_some())
-                {
-                    self.model.borrow_mut().split = Some((id, other));
-                    self.show_active();
-                } else {
-                    self.message("Open two pages in this workspace to split the view.")
-                }
-                self.changed();
-            }
+            "split" => self.tile_command("toggle-split"),
             "layout" => {
                 self.change_setting(|s| {
                     s.tab_layout = if s.tab_layout == settings::TabLayout::Vertical {

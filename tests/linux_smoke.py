@@ -5,6 +5,7 @@ import http.server
 import json
 import os
 import platform
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -23,7 +24,16 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         page = self.path.split("?")[0]
-        if page == "/login":
+        if page in ("/tile1", "/tile2", "/tile3", "/tile4"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            body = f"""<style>body{{display:grid;place-content:center;height:100%;margin:0}}</style>
+                <strong>Panel {page[-1]}</strong>
+                <script>
+                window.onresize = () => document.title = "Panel {page[-1]} " + innerWidth + "x" + innerHeight;
+                window.onresize();
+                </script>""".encode()
+        elif page == "/login":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             body = b"""<title>Login fixture</title><style>body{margin:60px}input{width:240px;height:36px}</style>
@@ -422,6 +432,95 @@ def reading_test(root, base):
     print("Spatial navigation, Reader, capture, Notes and feed discovery passed")
 
 
+def drag(x, y, dx, dy):
+    xdo("mousemove", str(x), str(y))
+    time.sleep(0.15)
+    xdo("mousedown", "1")
+    try:
+        for step in range(1, 11):
+            xdo("mousemove", str(x + round(dx * step / 10)), str(y + round(dy * step / 10)))
+            time.sleep(0.04)
+    finally:
+        xdo("mouseup", "1")
+
+
+def tiling_test(root, base):
+    data = root / "Pane restore"
+    data.mkdir()
+    (data / "settings.txt").write_text("tabs_tile_titles=true\ntabs_tile_tight=true\n")
+    (data / "import-offer.txt").write_text("answered\n")
+    session = data / "session.txt"
+
+    def saved():
+        if session.exists():
+            return next((line.split() for line in session.read_text().splitlines() if line.startswith("split ")), None)
+
+    def dimensions():
+        # A restored tab can briefly report its saved title, then its URL,
+        # then the live page size after WebKit commits the navigation.
+        size = re.match(r"Panel [1-4] (\d+)x(\d+)", xdo("getwindowname", wid))
+        return tuple(map(int, size.groups())) if size else (float("nan"), float("nan"))
+
+    with start("--data-dir", data, base + "/tile1") as proc:
+        wid = window(proc, "Panel 1 ")
+        key("ctrl+shift+backslash")
+        accessible("Search tabs or enter an address")
+        xdo("type", "--delay", "8", "--", base + "/tile2")
+        key("Return")
+        window(proc, "Panel 2 ")
+        until(lambda: dimensions()[0] < 700 and saved(), "address in split view")
+        key("ctrl+t")
+        window(proc, "New tab")
+        key("ctrl+1")
+        window(proc, "Panel 1 ")
+        until(lambda: dimensions()[0] < 700, "return to a split")
+        key("ctrl+shift+backslash")
+        until(lambda: dimensions()[0] > 900, "untile")
+        # Hold a second tab over the right edge. WebKitGTK emits a synthetic
+        # buttonless move inside the strip before the real pointer-up.
+        drag(550, 70, 515, 365)
+        window(proc, "Panel 2 ")
+        until(lambda: dimensions()[0] < 700, "split by dropping a tab")
+        key("ctrl+shift+backslash")
+        until(lambda: dimensions()[0] > 900, "separate dropped panes")
+        key("ctrl+3")
+        window(proc, "New tab")
+        visit(base + "/tile3")
+        window(proc, "Panel 3 ")
+        key("ctrl+t")
+        visit(base + "/tile4")
+        window(proc, "Panel 4 ")
+        key("ctrl+F7")
+        until(lambda: dimensions()[0] < 700 and dimensions()[1] < 420, "grid")
+        # Window height includes the toolbar. Each tile also has a title bar.
+        first_w, first_h = dimensions()
+        drag(first_w, 220, -100, 0)
+        until(lambda: dimensions()[0] < first_w - 70, "resize columns")
+        drag(190, 435, 0, 80)
+        until(lambda: dimensions()[1] > first_h + 60, "resize rows")
+        key("ctrl+shift+Right", "ctrl+shift+Down")
+        window(proc, "Panel 3 ")
+        size = dimensions()
+        key("alt+F4")
+    split = saved()
+    assert split and len(split) == 10 and 37 < int(split[4]) < 45 and 57 < int(split[8]) < 67, split
+    with start("--data-dir", data) as proc:
+        wid = window(proc, "Panel 3 ")
+        until(lambda: all(abs(a - b) < 9 for a, b in zip(dimensions(), size)), "restored divider positions")
+        key("ctrl+w")
+        window(proc, "Panel 1 ")
+        until(lambda: dimensions()[1] > 540, "three panes")
+        key("ctrl+w")
+        window(proc, "Panel 4 ")
+        until(lambda: dimensions()[0] > 900, "two rows")
+        key("ctrl+w")
+        window(proc, "Panel 2 ")
+        until(lambda: dimensions()[1] > 540, "one page")
+        key("alt+F4")
+    assert not saved()
+    print("Split chooser, grid, divider resize, keyboard focus and session restore passed", flush=True)
+
+
 def desktop_test(root, base):
     data = root / "Profile with spaces"
     data.mkdir()
@@ -439,7 +538,12 @@ def desktop_test(root, base):
         key("ctrl+t")
         visit(base + "/other.html")
         window(proc, "Agent other")
-        key("ctrl+shift+backslash", "ctrl+1")
+        if not NATIVE:
+            key("ctrl+shift+backslash")
+            accessible("Search tabs or enter an address")
+            key("Return")
+        else:
+            key("ctrl+shift+backslash", "ctrl+1")
         window(proc, "Agent fixture")
         key("ctrl+shift+backslash", "ctrl+2")
         window(proc, "Agent other")
@@ -538,6 +642,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            tiling_test(Path(temp), url)
         settings_test(Path(temp), url)
         reading_test(Path(temp), url)
         desktop_test(Path(temp), url)

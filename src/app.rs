@@ -6098,35 +6098,7 @@ impl App {
                     tab.discarded = false;
                 }
             }
-            if let Some(saved_split) = restored_split
-                && let (Some(Some(left)), Some(Some(right))) = (
-                    restored_ids.get(saved_split.left),
-                    restored_ids.get(saved_split.right),
-                )
-                && let Some(mut split) = SplitView::new(
-                    *left,
-                    *right,
-                    if saved_split.focused_left {
-                        Pane::Left
-                    } else {
-                        Pane::Right
-                    },
-                )
-            {
-                split.set_ratio(saved_split.ratio);
-                if saved_split.stacked {
-                    split.orientation = crate::split_view::Orientation::Stacked;
-                }
-                // A layout of three or four panes: each trail whose tab restored (a trail that did
-                // not is left out, so its half stays whole).
-                let trail = saved_split.trail.map(|index| index.and_then(|index| restored_ids.get(index).copied().flatten()));
-                if trail.iter().flatten().all(|tab| !split.contains(*tab)) && (trail[0].is_none() || trail[0] != trail[1]) {
-                    split.trail = trail;
-                    split.set_cross_ratio(saved_split.cross_ratio);
-                    if saved_split.focused_trail {
-                        split.focus(split.focused.sibling());
-                    }
-                }
+            if let Some(split) = restored_split.and_then(|saved| saved.restore(&restored_ids)) {
                 state.split_view = Some(split);
                 state.tab_model.select(split.focused_tab());
                 if let Some(tab) = state
@@ -6268,36 +6240,7 @@ impl App {
         ) else {
             return Some(crate::session::Session::empty());
         };
-        if let Some(mut split) = state.split_view {
-            // A pane whose tab is not saved (private, blank, or beyond the cap) leaves the saved
-            // layout; a pair that loses one is not saved at all, as before.
-            for tab in split.tabs().collect::<Vec<_>>() {
-                if saved_indexes.contains_key(&tab) || !split.contains(tab) {
-                    continue;
-                }
-                match split.without(tab) {
-                    Some(crate::split_view::Remains::Layout(smaller)) => split = smaller,
-                    _ => break,
-                }
-            }
-            if let (Some(&left), Some(&right)) = (
-                saved_indexes.get(&split.left),
-                saved_indexes.get(&split.right),
-            ) {
-                let trail = split.trail.map(|tab| tab.and_then(|tab| saved_indexes.get(&tab).copied()));
-                session.split = Some(crate::session::SessionSplit {
-                    left,
-                    right,
-                    focused_left: split.focused.half() == Pane::Left,
-                    ratio: split.ratio,
-                    stacked: split.orientation.is_stacked(),
-                    trail,
-                    cross_ratio: split.cross_ratio,
-                    focused_trail: split.focused.is_trail() && trail[split.focused.half_index()].is_some(),
-                });
-            }
-        }
-        // --- tab options --- when each saved tab was last used, for "inactive days".
+        session.split = state.split_view.and_then(|split| crate::session::SessionSplit::from_view(split, &saved_indexes));
         for model in state.tab_model.iter() {
             if let (Some(&saved), Some(tab)) = (saved_indexes.get(&model.id), tabs.get(&model.id))
                 && let Some(saved_tab) = session.tabs.get_mut(saved)

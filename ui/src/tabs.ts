@@ -1,3 +1,4 @@
+import { LINUX } from './platform';
 import { onChromeInbound } from './chrome-handshake';
 // Tab strip view (?view=tabs): keyed reconciliation of the tab list, favicons, groups, pointer and keyboard input.
 // Page-controlled text is written with textContent only; favicons are data: URIs set as img.src.
@@ -1365,6 +1366,9 @@ export function startTabs(strip: HTMLElement): void {
   };
 
   const onPointerMove = (ev: PointerEvent): void => {
+    // WebKitGTK synthesises a buttonless move clamped to the strip just before
+    // pointerup outside it. Keep the last held position for the actual drop.
+    if (LINUX && ev.pointerType === 'mouse' && ev.buttons === 0) return;
     if (moveGroup(ev)) return; // --- group drag ---
     const d = drag;
     if (!d || ev.pointerId !== d.pointerId) return;

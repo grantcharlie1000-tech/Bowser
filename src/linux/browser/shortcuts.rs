@@ -113,6 +113,16 @@ impl Browser {
         if k == K::Escape && self.suggestions_visible() {
             return Propagation::Proceed;
         }
+        if k == K::Escape
+            && self
+                .tiles
+                .pickers
+                .borrow()
+                .values()
+                .any(|view| view.has_focus())
+        {
+            return Propagation::Proceed;
+        }
         if k == K::Escape && self.exit_reader() {
             return Propagation::Stop;
         }
@@ -131,7 +141,10 @@ impl Browser {
                     s.tab_layout.sidebar_side().is_some(),
                 )
                 .with_stacked_split(
-                    self.model.borrow().split.is_some() && self.split.orientation() == Vertical,
+                    self.model
+                        .borrow()
+                        .split
+                        .is_some_and(|view| view.has_rows()),
                 );
                 drop(s);
                 let parsed = engine::web_url(&self.url());
@@ -360,16 +373,10 @@ impl Browser {
             }
             "toggle-split" => "split",
             "focus-split-left" | "focus-split-right" | "focus-split-up" | "focus-split-down" => {
-                let split = self.model.borrow().split;
-                if let Some((a, b)) = split {
-                    self.select(if matches!(id, "focus-split-left" | "focus-split-up") {
-                        a
-                    } else {
-                        b
-                    })
-                }
-                return;
+                return self.focus_neighbour(id);
             }
+            "tile-grid" | "tile-vertical" | "tile-horizontal" | "untile" | "turn-tiles"
+            | "swap-tiles" => return self.tile_command(id),
             id if id.starts_with("capture-") => return self.capture(id),
             "periodic-reload" => {
                 return self.menu_list("tab", self.reload_rows(self.active()), Self::menu_action);

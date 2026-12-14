@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     chrome_host::{address_page, split},
     site_security::{self, LoadState},
-    split_view::{Orientation, Pane},
     tab_groups::TabGroupKey,
 };
 
@@ -96,15 +95,27 @@ impl Browser {
         let state = self.view_state();
         let m = self.model.borrow();
         let active = m.tabs.active();
-        let pair = split::pair_json(m.split.and_then(|(a, b)| {
-            Some((
-                host::tab_to_wire(a)?,
-                host::tab_to_wire(b)?,
-                if active == a { Pane::Left } else { Pane::Right },
-                true,
-                Orientation::SideBySide,
-            ))
-        }));
+        let pair = m
+            .split
+            .or(m.parked)
+            .and_then(|view| {
+                let pair = (
+                    host::tab_to_wire(view.left)?,
+                    host::tab_to_wire(view.right)?,
+                    view.focused,
+                    m.split.is_some(),
+                    view.orientation,
+                );
+                if view.is_pair() {
+                    return Some(split::pair_json(Some(pair)));
+                }
+                let panes = view
+                    .panes()
+                    .filter_map(|(pane, id)| Some((host::tab_to_wire(id)?, view.zone_of(pane))))
+                    .collect::<Vec<_>>();
+                Some(split::layout_json(pair, &panes, view.focused_zone()))
+            })
+            .unwrap_or_else(|| split::pair_json(None));
         match kind {
             ChromeView::Toolbar => {
                 let url = self.url();

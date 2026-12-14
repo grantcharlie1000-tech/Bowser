@@ -1,5 +1,6 @@
 use crate::{
     session::{self, Session, SessionSplit},
+    split_view::{Remains, SplitView},
     tab_state::{self, TabExtra},
     tabs::{Placement, TabId, TabList},
     workspaces::{WorkspaceId, WorkspaceSet},
@@ -13,7 +14,8 @@ pub struct Model {
     pub tabs: TabList,
     pub spaces: WorkspaceSet,
     pub private: HashSet<TabId>,
-    pub split: Option<(TabId, TabId)>,
+    pub split: Option<SplitView>,
+    pub parked: Option<SplitView>,
     pub closed: Vec<String>,
     pub extra: HashMap<TabId, TabExtra>,
     pub recent: Vec<TabId>,
@@ -40,11 +42,15 @@ impl Model {
         let restored = ids.iter().map(|&t| Some(t)).collect::<Vec<_>>();
         let live = tabs.iter().map(|t| t.id).collect::<Vec<_>>();
         spaces.rebind(&restored, &live, active, || tabs.add(false));
-        let split = saved.split.and_then(|s| {
-            let (a, b) = (*ids.get(s.left)?, *ids.get(s.right)?);
-            (spaces.workspace_for(a) == spaces.workspace_for(b) && (active == a || active == b))
-                .then_some((a, b))
-        });
+        let split = saved
+            .split
+            .and_then(|s| s.restore(&restored))
+            .filter(|view| {
+                view.contains(active)
+                    && view
+                        .tabs()
+                        .all(|id| spaces.workspace_for(id) == spaces.workspace_for(active))
+            });
         let mut extra = ids
             .iter()
             .copied()
@@ -73,6 +79,7 @@ impl Model {
             spaces,
             private: HashSet::new(),
             split,
+            parked: None,
             closed: Vec::new(),
         }
     }
@@ -105,16 +112,17 @@ impl Model {
                 break;
             }
         }
-        if let Some((a, b)) = self.split
-            && let Some(left) = ids.iter().position(|&id| id == a)
-            && let Some(right) = ids.iter().position(|&id| id == b)
-        {
-            saved.split = Some(SessionSplit {
-                left,
-                right,
-                focused_left: saved.active == left,
-                ..Default::default()
-            });
+        if let Some(view) = self.split {
+            let indexes = ids.iter().enumerate().map(|(n, &id)| (id, n)).collect();
+            saved.split = SessionSplit::from_view(view, &indexes);
+            if let Some(split) = saved.split {
+                let i = usize::from(!split.focused_left);
+                saved.active = if split.focused_trail {
+                    split.trail[i].unwrap()
+                } else {
+                    [split.left, split.right][i]
+                };
+            }
         }
         self.groups.save(&mut saved, &ids);
         let mut spaces = self.spaces.without_tabs(&self.private);
@@ -134,8 +142,18 @@ impl Model {
         let e = self.extra.entry(id).or_default();
         e.last_used = tab_state::unix_now();
         e.seen();
-        if self.split.is_some_and(|(a, b)| id != a && id != b) {
-            self.split = None;
+        // One joined strip entry survives a visit to an unrelated tab.
+        if let Some(mut view) = self.split.take().or(self.parked.take())
+            && view
+                .tabs()
+                .all(|t| self.spaces.workspace_for(t) == self.spaces.workspace_for(view.left))
+        {
+            if let Some(pane) = view.pane_for(id) {
+                view.focus(pane);
+                self.split = Some(view);
+            } else {
+                self.parked = Some(view);
+            }
         }
     }
 
@@ -212,8 +230,25 @@ impl Model {
             };
             let _ = self.spaces.replace_tab(id, replacement);
         }
-        if self.split.is_some_and(|(a, b)| a == id || b == id) {
-            self.split = None;
+        if let Some(remains) = self.parked.and_then(|s| s.without(id)) {
+            self.parked = match remains {
+                Remains::Layout(view) => Some(view),
+                Remains::Single(_) => None,
+            };
+        }
+        if let Some(remains) = self.split.and_then(|s| s.without(id)) {
+            let focus = match remains {
+                Remains::Single(tab) => {
+                    self.split = None;
+                    tab
+                }
+                Remains::Layout(view) => {
+                    self.split = Some(view);
+                    view.focused_tab()
+                }
+            };
+            self.select(focus);
+            return;
         }
         let next = if active == id {
             next.unwrap_or_else(|| self.spaces.get(space).unwrap().active_tab())
@@ -241,6 +276,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grid_preserves_both_dividers_focus_and_remaining_tiles_on_close() {
+        use crate::stacks::{TileMode, tile_layout};
+        let mut m = Model::restore(&Session::empty(), None);
+        let mut tabs = vec![m.tabs.active()];
+        for _ in 1..4 {
+            tabs.push(m.add(false, false));
+        }
+        for (i, &tab) in tabs.iter().enumerate() {
+            m.tabs
+                .set_url(tab, Some(&format!("https://example.com/{i}")));
+        }
+        let mut view = tile_layout(&tabs, TileMode::Grid, tabs[3]).unwrap();
+        view.set_ratio(62);
+        view.set_cross_ratio(45);
+        m.split = Some(view);
+        let (saved, spaces) = m.snapshot();
+        let mut m = Model::restore(&saved, Some(spaces));
+        let restored = m.split.unwrap();
+        assert_eq!(restored, view);
+        assert_eq!(m.tabs.active(), view.focused_tab());
+        for count in (1..4).rev() {
+            m.close(m.tabs.active());
+            assert_eq!(m.split.map_or(1, |s| s.pane_count()), count);
+        }
+    }
+
+    #[test]
+    fn parked_layout_returns_with_the_chosen_tab_and_prunes_closed_pages() {
+        use crate::stacks::{TileMode, tile_layout};
+        let mut m = Model::restore(&Session::empty(), None);
+        let a = m.tabs.active();
+        let b = m.add(false, true);
+        let c = m.add(false, true);
+        m.split = tile_layout(&[a, b, c], TileMode::Grid, c);
+        let outside = m.add(false, true);
+        assert!(m.split.is_none());
+        assert!(m.parked.unwrap().contains(c));
+        m.close(c);
+        assert_eq!(m.tabs.active(), outside);
+        assert_eq!(m.parked.unwrap().pane_count(), 2);
+        m.select(a);
+        assert_eq!(m.split.unwrap().focused_tab(), a);
+        assert!(m.parked.is_none());
+        m.select(outside);
+        m.close(a);
+        assert!(m.parked.is_none() && m.split.is_none());
+        assert_eq!(m.tabs.active(), outside);
+    }
+
+    #[test]
     fn private_and_transient_data_never_reach_restore_or_undo() {
         let mut m = Model::restore(&Session::empty(), None);
         let a = m.tabs.active();
@@ -248,7 +333,7 @@ mod tests {
         let b = m.add(true, true);
         m.tabs.set_url(b, Some("https://private.example/"));
         m.tabs.set_title(b, "private title");
-        m.split = Some((a, b));
+        m.split = SplitView::new(a, b, crate::split_view::Pane::Right);
         let (s, w) = m.snapshot();
         assert_eq!(s.tabs.len(), 1);
         assert_eq!(s.tabs[0].url, "https://one.example/");

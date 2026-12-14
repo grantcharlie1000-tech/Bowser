@@ -112,7 +112,8 @@ impl Browser {
             self.viewport
                 .reorder_child_after(&view, None::<&gtk::Widget>);
         } else {
-            self.viewport.reorder_child_after(&view, Some(&self.split))
+            self.viewport
+                .reorder_child_after(&view, Some(&self.page_layer))
         }
         view.set_hexpand(false);
         view.set_vexpand(true);
