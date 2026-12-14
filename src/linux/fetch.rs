@@ -29,6 +29,17 @@ pub(crate) enum Reply {
 /// Callers enforce their own URL and redirect policy. Supply the URL over
 /// stdin so a private query or token does not appear in the process list.
 pub(crate) fn hop(url: &url::Url, limit: usize, deadline: Deadline) -> Result<Reply, FetchError> {
+    request(url, limit, deadline, None)
+}
+
+/// An optional form body goes over stdin. Only translation uses POST and
+/// its URL contains only a fixed endpoint and validated language codes.
+pub(crate) fn request(
+    url: &url::Url,
+    limit: usize,
+    deadline: Deadline,
+    form: Option<&[u8]>,
+) -> Result<Reply, FetchError> {
     let (port, proto) = match url.scheme() {
         "https" => (443, "=https"),
         "http" => (80, "=http"),
@@ -55,37 +66,44 @@ pub(crate) fn hop(url: &url::Url, limit: usize, deadline: Deadline) -> Result<Re
         }
     }
     let time = deadline.remaining()?.as_secs().max(1).to_string();
-    let mut child = Command::new("/usr/bin/curl")
-        .args([
-            "-q",
-            "--silent",
-            "--globoff",
-            "--noproxy",
-            "*",
-            "--proto",
-            proto,
-            "--max-redirs",
-            "0",
-            "--resolve",
-            &resolve,
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            &time,
-            "--max-filesize",
-            &limit.to_string(),
-            "--write-out",
-            "\n%{http_code} %{redirect_url}",
-            "--config",
-            "-",
-        ])
+    let mut command = Command::new("/usr/bin/curl");
+    command.args([
+        "-q",
+        "--silent",
+        "--globoff",
+        "--noproxy",
+        "*",
+        "--proto",
+        proto,
+        "--max-redirs",
+        "0",
+        "--resolve",
+        &resolve,
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        &time,
+        "--max-filesize",
+        &limit.to_string(),
+        "--write-out",
+        "\n%{http_code} %{redirect_url}",
+    ]);
+    if form.is_some() {
+        command.args(["--data-binary", "@-", "--url", url.as_str()]);
+    } else {
+        command.args(["--config", "-"]);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| FetchError::Network)?;
     let escaped = url.as_str().replace('\\', "\\\\").replace('"', "\\\"");
-    let sent = writeln!(child.stdin.take().unwrap(), "url = \"{escaped}\"");
+    let sent = match form {
+        Some(bytes) => child.stdin.take().unwrap().write_all(bytes),
+        None => writeln!(child.stdin.take().unwrap(), "url = \"{escaped}\""),
+    };
     let mut data = Vec::new();
     let result = child
         .stdout

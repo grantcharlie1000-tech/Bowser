@@ -113,6 +113,9 @@ impl Browser {
         if k == K::Escape && self.suggestions_visible() {
             return Propagation::Proceed;
         }
+        if k == K::Escape && self.exit_reader() {
+            return Propagation::Stop;
+        }
         if k == K::F4 && alt {
             self.window.close();
             return Propagation::Stop;

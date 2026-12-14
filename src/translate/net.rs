@@ -13,16 +13,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-/// Why a request did not produce an answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NetError {
-    /// Could not connect, send, or read the answer in time.
-    Network,
-    /// The server answered with this status instead of 200.
-    Status(u32),
-    /// The answer is larger than the cap.
-    TooLarge,
-}
+pub use super::NetError;
 
 struct Handle(*mut c_void);
 

@@ -278,6 +278,7 @@ impl Browser {
         let saved = !self.shared.profile.is_guest();
         let tools = vec![
             item("toggle-notes", "Notes & Tasks…", "notes").enabled(saved),
+            self.translate_menu(),
             item("feeds", "Feeds…", "feed"),
             item("command-palette", "Command palette…", "command"),
             item("sessions", "Saved sessions…", "folder").enabled(saved),
@@ -366,6 +367,9 @@ impl Browser {
 
     pub(super) fn menu_action(self: &Rc<Self>, id: &str) {
         match id {
+            "translate-always" | "translate-never" => {
+                self.translate_choice(id == "translate-always")
+            }
             "guest" => {
                 if !profile::spawn_guest_window() {
                     self.message("Could not open a guest window.")

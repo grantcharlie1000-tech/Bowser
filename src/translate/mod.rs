@@ -14,11 +14,25 @@
 //! Everything that comes back from a page or from Google is validated here or in `google`
 //! ([`parse_reply`], `google::parse_answer`) before it is used; see `docs/translate.md`.
 
-#[cfg(windows)]
+#[cfg(any(windows,target_os="linux"))]
 pub mod google;
 pub mod json;
 #[cfg(windows)]
 pub mod net;
+#[cfg(target_os="linux")]
+#[path="linux.rs"]
+pub mod net;
+
+/// Why a request did not produce an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetError {
+    /// Could not connect, send, or read the answer in time.
+    Network,
+    /// The server answered with this status instead of 200.
+    Status(u32),
+    /// The answer is larger than the cap.
+    TooLarge,
+}
 
 use url::Url;
 
@@ -108,7 +122,7 @@ pub fn parse_lang(field: &str) -> Option<Lang> {
     Lang::new(field)
 }
 
-/// The Windows display language, reduced to its primary subtag. Asked once, the first time it is
+/// The desktop display language, reduced to its primary subtag. Asked once, the first time it is
 /// needed; never at startup.
 pub fn ui_language() -> &'static str {
     use std::sync::OnceLock;
@@ -142,7 +156,7 @@ fn system_ui_language() -> Option<String> {
 }
 
 /// The language pages are translated into: the setting when it is a language Google can translate
-/// into, else the Windows display language when it is one, else English.
+/// into, else the desktop display language when it is one, else English.
 pub fn target_language(setting: &str) -> String {
     normalize_lang(setting)
         .filter(|code| is_supported(code))

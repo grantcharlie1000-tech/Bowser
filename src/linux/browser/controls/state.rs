@@ -7,6 +7,22 @@ use crate::{
 };
 
 impl Browser {
+    pub(in crate::linux::browser) fn browser_palette(&self) -> (theme::Palette, theme::Appearance) {
+        let settings = self.shared.settings.borrow();
+        let dark =
+            gtk::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
+        let (palette, appearance) = theme::themed(
+            if dark {
+                theme::Appearance::Dark
+            } else {
+                theme::Appearance::Light
+            },
+            true,
+            &crate::theme_custom::user_theme(&settings, None, None),
+        );
+        (palette, appearance)
+    }
+
     pub(in crate::linux::browser) fn view_state(&self) -> wire::ViewState {
         let settings = self.shared.settings.borrow();
         let url = self.url();
@@ -25,17 +41,8 @@ impl Browser {
             LoadState::Loaded
         };
         let site = site_security::classify(parsed.as_ref(), load);
-        let dark =
-            gtk::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
-        let (palette, appearance) = theme::themed(
-            if dark {
-                theme::Appearance::Dark
-            } else {
-                theme::Appearance::Light
-            },
-            true,
-            &crate::theme_custom::user_theme(&settings, None, None),
-        );
+        let (palette, appearance) = self.browser_palette();
+        let (reader, translate) = self.reading_buttons();
         let dark = appearance == theme::Appearance::Dark;
         wire::ViewState {
             scale: self.window.scale_factor() as f32,
@@ -61,12 +68,8 @@ impl Browser {
                 .map_or(100, |v| site_prefs::percent_of_factor(v.zoom_level())),
             show_zoom: settings.show_zoom_indicator,
             private: self.private(self.active()),
-            reader: if engine::web_url(&url).is_some() {
-                reader::Pill::Available
-            } else {
-                reader::Pill::Hidden
-            },
-            translate: crate::translate::Pill::Hidden,
+            reader,
+            translate,
             font_scale: settings.font_size.scale_percent(),
             ui_font: settings.ui_font.clone(),
             density: settings.ui_density,

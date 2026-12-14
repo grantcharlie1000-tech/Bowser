@@ -45,6 +45,7 @@ mod panels;
 mod popup;
 mod preferences;
 mod privacy;
+mod reading;
 mod shortcuts;
 mod update_ui;
 
@@ -381,6 +382,7 @@ struct Browser {
     viewport: gtk::Box,
     icons: RefCell<HashMap<TabId, Vec<u8>>>,
     feeds: RefCell<HashMap<TabId, crate::feeds::discover::PageFeeds>>,
+    reading: RefCell<HashMap<TabId, reading::Page>>,
     blocks: RefCell<HashMap<TabId, u64>>,
     header: gtk::Box,
     address_host: gtk::Overlay,
@@ -509,6 +511,7 @@ impl Browser {
             dock: Default::default(),
             page_area,
             viewport,
+            reading: RefCell::default(),
             blocks: RefCell::default(),
             icons: RefCell::default(),
             feeds: RefCell::default(),
@@ -1039,6 +1042,7 @@ impl Browser {
     }
 
     fn remove_view(&self, id: TabId) {
+        self.reading.borrow_mut().remove(&id);
         self.icons.borrow_mut().remove(&id);
         self.feeds.borrow_mut().remove(&id);
         self.blocks.borrow_mut().remove(&id);
@@ -1209,6 +1213,7 @@ impl Browser {
                     return;
                 }
                 if event == LoadEvent::Started {
+                    w.reading.borrow_mut().entry(id).or_default().reset();
                     w.blocks.borrow_mut().remove(&id);
                     w.feeds.borrow_mut().remove(&id);
                     failed.set(false)
@@ -1227,6 +1232,7 @@ impl Browser {
                         }
                         if event == LoadEvent::Finished && !failed.get() {
                             w.feed_probe(id, view);
+                            w.reader_action(id, reader::Action::Probe);
                         }
                         if event == LoadEvent::Finished
                             && !failed.get()
@@ -1549,6 +1555,15 @@ impl Browser {
             }
             "commands" => self.commands(),
             "feeds" | "subscribe-feed" => self.show_feeds(),
+            "translate" => self.translate_page(id, false),
+            "calm" | "reader" => self.reader_action(
+                id,
+                reader::Action::Toggle(if key == "calm" {
+                    reader::Mode::Calm
+                } else {
+                    reader::Mode::Reader
+                }),
+            ),
             "ocr" => self.extract_text(),
             "open" | "save" => self.file_dialog(key == "save"),
             "copy" => self.window.clipboard().set_text(&self.url()),
@@ -1591,37 +1606,6 @@ impl Browser {
                                 inspector.show()
                             }
                         }
-                        "calm" | "reader" if engine::web_url(&self.url()).is_some() => {
-                            let prefs = &self.shared.settings.borrow().page_tools;
-                            let dark = gtk::Settings::default()
-                                .is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
-                            let palette = theme::palette(
-                                if dark {
-                                    theme::Appearance::Dark
-                                } else {
-                                    theme::Appearance::Light
-                                },
-                                true,
-                            );
-                            let script = reader::invocation_with(
-                                reader::Action::Toggle(if key == "calm" {
-                                    reader::Mode::Calm
-                                } else {
-                                    reader::Mode::Reader
-                                }),
-                                prefs.reader_prefs(),
-                                prefs.reader(),
-                                dark,
-                                &reader::Colours::from_palette(palette),
-                            );
-                            view.evaluate_javascript(
-                                &script,
-                                None,
-                                None,
-                                None::<&gio::Cancellable>,
-                                |_| {},
-                            );
-                        }
                         _ => {}
                     }
                 }
@@ -1642,6 +1626,7 @@ impl Browser {
 impl Shared {
     fn configure_content(&self, content: &webkit6::UserContentManager, private: bool) {
         content.remove_all_scripts();
+        reading::inject(content);
         if !private
             && !self.profile.is_guest()
             && crate::passwords::PasswordStore::login_events_available()
