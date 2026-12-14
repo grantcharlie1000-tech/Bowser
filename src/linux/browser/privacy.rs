@@ -338,44 +338,18 @@ impl Browser {
     }
 
     pub(super) fn privacy_dialog(self: &Rc<Self>) {
-        let Some(context) = &self.shared.ui else {
+        if self.shared.ui.is_none() {
             return self.action("settings");
-        };
-        let dialog = gtk::Window::builder()
-            .title("Privacy")
-            .default_width(810)
-            .default_height(680)
-            .transient_for(&self.window)
-            .destroy_with_parent(true)
-            .modal(true)
-            .build();
-        let view = context.view(
+        }
+        self.panel_dialog(
             assets::PRIVACY_DIALOG_START_URL,
-            glib::clone!(
-                #[weak(rename_to=w)]
-                self,
-                #[weak]
-                dialog,
-                move |v, cmd| {
-                    match cmd {
-                        Command::Ready => {
-                            ui::send(v, &[w.view_state().theme_only().to_json()]);
-                            w.send_privacy(v)
-                        }
-                        Command::Panel {
-                            kind: PanelType::Privacy,
-                            f,
-                        } => w.privacy_command(v, f),
-                        Command::Panel {
-                            kind: PanelType::Panel,
-                            f,
-                        } if f.a == "dismiss" => dialog.close(),
-                        Command::Escape => dialog.close(),
-                        _ => {}
-                    }
-                }
-            ),
+            "Privacy",
+            (810, 680),
+            PanelType::Privacy,
+            |w, _, v, fields| match fields {
+                None => w.send_privacy(v),
+                Some(f) => w.privacy_command(v, f),
+            },
         );
-        self.present_dialog(&dialog, &view);
     }
 }

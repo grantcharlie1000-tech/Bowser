@@ -20,6 +20,7 @@
 .panel button { border-radius: 10px; padding: 8px 12px; }
 .bowser-header { border: 0; background: @theme_bg_color; padding: 0; }
 .bowser-header windowcontrols button { min-height: 28px; padding: 0 6px; }
+.bowser-dialog { background-color: alpha(black,.22); }
 .browser-popup {
   border-radius: 10px;
   box-shadow: 0 3px 16px alpha(black,.22);

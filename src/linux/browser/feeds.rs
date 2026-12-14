@@ -98,7 +98,14 @@ impl Browser {
         if self.shared.ui.is_none() {
             return self.message("Feeds need Bowser's HTML interface.");
         }
-        if let Some(dialog) = self.shared.feed_dialog.upgrade().filter(|d| d.is_visible()) {
+        if let Some(dialog) = self
+            .shared
+            .feed_dialog
+            .upgrade()
+            .and_then(|v| v.root())
+            .and_downcast::<gtk::Window>()
+            .filter(|d| d.is_visible())
+        {
             dialog.present();
             return;
         }
@@ -127,7 +134,7 @@ impl Browser {
                 let mut r = reader.borrow_mut();
                 let action = match f {
                     None => {
-                        w.shared.feed_dialog.set(Some(d));
+                        w.shared.feed_dialog.set(Some(v));
                         r.send(v);
                         if r.path.is_some() {
                             let ids = r.store.stale(pages::now().now, r.minutes);
@@ -177,7 +184,7 @@ impl Browser {
                         if let Some(url) = r.target(feed, item, play) {
                             r.store.mark(feed, item, true);
                             r.save();
-                            d.close();
+                            w.dismiss_panel(d);
                             w.open_link(url, true);
                             return;
                         }

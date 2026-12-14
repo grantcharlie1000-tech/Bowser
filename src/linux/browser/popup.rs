@@ -8,7 +8,66 @@ use crate::{
 // Each popover owns exactly one document and is destroyed on dismissal.
 pub(super) const TOKEN: u32 = 1;
 impl Browser {
-    pub(super) fn present_dialog(&self, dialog: &gtk::Window, view: &WebView) {
+    pub(super) fn dismiss_panel(&self, parent: &gtk::Window) {
+        if parent == self.window.upcast_ref::<gtk::Window>() {
+            self.close_popup();
+        } else {
+            parent.close();
+        }
+    }
+
+    pub(super) fn present_dialog(
+        self: &Rc<Self>,
+        title: &str,
+        (width, height): (i32, i32),
+        view: &WebView,
+    ) {
+        // Some Wayland compositors leave the keyboard without a target after a
+        // transient window closes. Keep the dialog in the same keyboard surface.
+        if self
+            .window
+            .surface()
+            .is_some_and(|s| s.is::<gdk4_wayland::WaylandToplevel>())
+        {
+            self.close_popup();
+            let pop = self.popup_backdrop();
+            pop.add_css_class("bowser-dialog");
+            pop.set_accessible_role(gtk::AccessibleRole::Dialog);
+            pop.update_property(&[
+                gtk::accessible::Property::Label(title),
+                gtk::accessible::Property::Modal(true),
+            ]);
+            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&self.window) {
+                let previous = focus.downgrade();
+                pop.connect_unmap(move |_| {
+                    if let Some(widget) = previous.upgrade().filter(|w| w.is_mapped()) {
+                        widget.grab_focus();
+                    }
+                });
+            }
+            // Keep the site under the dialog from showing through its controls.
+            let bg = self.browser_palette().0.window;
+            view.set_background_color(&gdk::RGBA::new(
+                bg.r as f32 / 255.,
+                bg.g as f32 / 255.,
+                bg.b as f32 / 255.,
+                1.,
+            ));
+            let width = width.min((self.overlay.width() - 24).max(160));
+            let height = height.min((self.overlay.height() - 24).max(128));
+            self.show_popup(pop, view, 0, 0, width, height);
+            view.set_halign(gtk::Align::Center);
+            view.set_valign(gtk::Align::Center);
+            return;
+        }
+        let dialog = gtk::Window::builder()
+            .transient_for(&self.window)
+            .destroy_with_parent(true)
+            .modal(true)
+            .title(title)
+            .default_width(width)
+            .default_height(height)
+            .build();
         let controller = gtk::EventControllerKey::new();
         controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         controller.connect_key_pressed(glib::clone!(

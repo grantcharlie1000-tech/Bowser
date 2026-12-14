@@ -113,7 +113,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
               const node=document.getElementById(location.hash.slice(1));
               if(node) getSelection().selectAllChildren(node);
               </script>"""
-        elif page == "/privacy":
+        elif page in ("/privacy", "/check-storage"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             if "?" in self.path:
@@ -343,7 +343,15 @@ def agent_test(root, base):
 
 
 def xdo(*args):
-    return subprocess.run(["xdotool", *args], stdout=subprocess.PIPE, text=True, timeout=8).stdout.strip()
+    # Xvfb can reset when the previous window closes. Retry only a failed
+    # connection, before xdotool has had a chance to send any input.
+    for attempt in range(4):
+        result = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=8)
+        if "Failed creating new xdo instance" not in result.stderr or attempt == 3:
+            if result.returncode and not (args[0] == "search" and result.returncode == 1 and not result.stderr):
+                raise AssertionError(f"xdotool {args[0]} failed: {result.stderr.strip()}")
+            return result.stdout.strip()
+        time.sleep(0.1)
 
 
 def window(proc, title):
@@ -410,7 +418,9 @@ def press_control(name, role=None):
 
 def visit(url):
     key("ctrl+l")
-    xdo("type", "--delay", "3", "--", url)
+    # Bowser hands focus to a separate WebKit process.
+    time.sleep(0.15)
+    xdo("type", "--delay", "8", "--", url)
     key("Return")
 
 
@@ -854,7 +864,8 @@ def privacy_test(root, base):
         assert "/privacy?new" in history.read_text()
         key("Escape")
         window(proc, "Old and recent")
-        visit(base + "/privacy")
+        # A prefix of /privacy?new could complete from history and set the cookie again.
+        visit(base + "/check-storage")
         window(proc, "Old only with storage")
         open_privacy(proc)
         press_control("Delete browsing data from", "combo box")
@@ -1273,6 +1284,49 @@ def language_test(root, base):
             until(lambda: selected.is_file() and selected.read_text() == code, "saved OCR language")
             key("ctrl+shift+w")
     print("Installed OCR language selection passed", flush=True)
+
+
+def wayland_test(root, base):
+    # A nested desktop lets the test send input without giving the browser
+    # access to X11. A kiosk shell forces full screen and hides the controls.
+    if os.environ.get("BOWSER_TEST_WAYLAND") != "1":
+        return
+    data = root / "Wayland"
+    runtime = root / "runtime"
+    runtime.mkdir(mode=0o700)
+    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+    display = "wayland-bowser"
+    trace = root / "weston.log"
+    with trace.open("w") as log:
+        weston = subprocess.Popen([
+            "weston", "--backend=x11", "--renderer=pixman", "--width=1200", "--height=800",
+            "--no-config", f"--socket={display}",
+        ], env=dict(env, WAYLAND_DEBUG="server"), stderr=log)
+    try:
+        until(lambda: (runtime / display).is_socket(), "Wayland socket")
+        env.update(WAYLAND_DISPLAY=display, GDK_BACKEND="wayland")
+        env.pop("DISPLAY", None)
+        session = data / "session.txt"
+        with start("--data-dir", data, base + "/page.html", env=env):
+            until(lambda: session.exists() and "Agent fixture" in session.read_text(), "Wayland page")
+            # Check the main window before opening any dialogs.
+            assert 'set_app_id("bowser")' in trace.read_text(errors="replace"), "Wrong Wayland launcher ID"
+            outer = until(lambda: xdo("search", "--onlyvisible", "--class", "^weston"), "Weston desktop")
+            xdo("windowfocus", "--sync", outer.splitlines()[0])
+            key("ctrl+d")
+            accessible("Done", visible=False)
+            key("Escape")
+            time.sleep(0.3)
+            key("ctrl+t")
+            visit(base + "/other.html")
+            until(lambda: "Agent other" in session.read_text(), "second Wayland tab")
+            key("ctrl+shift+w")
+        assert "Agent fixture" in (data / "bookmarks-v2.txt").read_text()
+        assert "Agent other" in session.read_text() and "Agent fixture" in session.read_text()
+    finally:
+        weston.terminate()
+        weston.wait(timeout=10)
+    print("Wayland browser controls, bookmarks, navigation and session saving passed", flush=True)
 
 
 def compositor_test(root, base):
@@ -1842,6 +1896,7 @@ if __name__ == "__main__":
         update_test(Path(temp), url)
         if not NATIVE:
             welcome_test(Path(temp), url)
+            wayland_test(Path(temp), url)
             compositor_test(Path(temp), url)
             appearance_test(Path(temp), url)
             privacy_test(Path(temp), url)

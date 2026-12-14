@@ -104,7 +104,7 @@ struct Shared {
     blocked: Cell<u64>,
     protection_result: RefCell<Option<crate::chrome_host::panels::protection::CommandResult>>,
     source_busy: Cell<bool>,
-    feed_dialog: glib::WeakRef<gtk::Window>,
+    feed_dialog: glib::WeakRef<WebView>,
     windows: RefCell<Vec<Rc<Browser>>>,
     _lock: std::fs::File,
 }
@@ -579,6 +579,15 @@ impl Browser {
             .icon_name("bowser")
             .title("Bowser")
             .build();
+        // The D-Bus ID selects the profile. The Wayland ID must match bowser.desktop.
+        window.connect_map(|window| {
+            if let Some(surface) = window
+                .surface()
+                .and_downcast::<gdk4_wayland::WaylandToplevel>()
+            {
+                surface.set_application_id("bowser");
+            }
+        });
         let toolbar = gtk::Box::new(Horizontal, 4);
         toolbar.add_css_class("toolbar");
         let back = button("go-previous-symbolic", "Back (Alt+Left)");

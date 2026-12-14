@@ -51,22 +51,15 @@ impl Browser {
         let Some(context) = &self.shared.ui else {
             return;
         };
-        let dialog = gtk::Window::builder()
-            .transient_for(&self.window)
-            .destroy_with_parent(true)
-            .modal(true)
-            .title(title)
-            .default_width(size.0)
-            .default_height(size.1)
-            .build();
         let view = context.view(
             uri,
             glib::clone!(
                 #[weak(rename_to=w)]
                 self,
-                #[weak]
-                dialog,
                 move |v, cmd| {
+                    let Some(dialog) = v.root().and_downcast::<gtk::Window>() else {
+                        return;
+                    };
                     match cmd {
                         Command::Ready => {
                             ui::send(v, &[w.view_state().theme_only().to_json()]);
@@ -75,17 +68,17 @@ impl Browser {
                         Command::Panel {
                             kind: PanelType::Panel,
                             f,
-                        } if f.a == "dismiss" => dialog.close(),
+                        } if f.a == "dismiss" => w.dismiss_panel(&dialog),
                         Command::Panel { kind: k, f } if k == kind => {
                             handle(&w, &dialog, v, Some(f))
                         }
-                        Command::Escape => dialog.close(),
+                        Command::Escape => w.dismiss_panel(&dialog),
                         _ => {}
                     }
                 }
             ),
         );
-        self.present_dialog(&dialog, &view);
+        self.present_dialog(title, size, &view);
     }
 
     pub(super) fn organizer(self: &Rc<Self>, notes: bool) {
@@ -183,7 +176,7 @@ impl Browser {
                         .into_iter()
                         .find(|s| s.name == name)
                         .ok_or("This session has changed.")?;
-                    dialog.close();
+                    self.dismiss_panel(dialog);
                     if replace {
                         self.confirm(
                             "Replace the open regular tabs with this saved session?",
