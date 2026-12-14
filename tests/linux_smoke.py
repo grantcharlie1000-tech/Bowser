@@ -87,10 +87,17 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Set-Cookie", "Mailbox=AppOnly; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax")
-            body = b"""<h1>Inbox</h1><a href="/attachment" download>Save attachment</a><script>
+            body = b"""<h1>Inbox</h1><a href="/attachment" download>Save attachment</a>
+                <article>GTA 6 ending spoiler: the hero dies in the final mission</article><script>
                 localStorage.setItem("test", "App storage");
-                window.onresize = () => document.title = "(4) App width " + innerWidth;
-                window.onresize();
+                const article = document.querySelector('article');
+                const shield = '[data-sfw~=shield]';
+                const ready = setInterval(() => {
+                    if (!(article.closest(shield) || article.querySelector(shield))) return;
+                    clearInterval(ready);
+                    window.onresize = () => document.title = "(4) App width " + innerWidth;
+                    window.onresize();
+                }, 100);
                 </script>"""
         elif page == "/context":
             self.send_response(200)

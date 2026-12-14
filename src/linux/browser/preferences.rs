@@ -334,10 +334,10 @@ impl Browser {
         if blocker {
             self.shared.blocker.borrow_mut().apply_settings(&s);
         }
-        let protection = blocker
+        let content = blocker
             || old.tracking_prevention != s.tracking_prevention
-            || old.block_youtube_video_ads != s.block_youtube_video_ads;
-        let content = protection || old.spoiler != s.spoiler;
+            || old.block_youtube_video_ads != s.block_youtube_video_ads
+            || old.spoiler != s.spoiler;
         let tile_look =
             old.tabs.tile_tight != s.tabs.tile_tight || old.tabs.tile_titles != s.tabs.tile_titles;
         let layout = old.tab_layout != s.tab_layout
@@ -376,7 +376,7 @@ impl Browser {
             });
         }
         for w in self.shared.windows.borrow().iter() {
-            if protection {
+            if content {
                 w.refresh_app_protection();
             }
             if scope {

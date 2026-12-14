@@ -1911,12 +1911,7 @@ impl Shared {
         private: bool,
     ) {
         content.remove_all_scripts();
-        crate::blocker::webkit::scripts::install(
-            content,
-            &self.blocker.borrow(),
-            private,
-            self.settings.borrow().block_youtube_video_ads,
-        );
+        self.install_protection_scripts(content, private);
         reading::inject(content, self.settings.borrow().page_tools.spatial_nav);
         self.page_appearance(content, Some(view));
         if !private && !self.profile.is_guest() {
@@ -1929,6 +1924,15 @@ impl Shared {
         {
             autofill::inject(content);
         }
+    }
+
+    fn install_protection_scripts(&self, content: &webkit6::UserContentManager, private: bool) {
+        crate::blocker::webkit::scripts::install(
+            content,
+            &self.blocker.borrow(),
+            private,
+            self.settings.borrow().block_youtube_video_ads,
+        );
         if let Some(script) = spoiler::script_for(&self.settings.borrow().spoiler, private, None) {
             content.add_script(&webkit6::UserScript::new(
                 &script,

@@ -215,12 +215,7 @@ impl Browser {
     fn protect_app(&self, content: &webkit6::UserContentManager, url: &str) {
         content.remove_all_scripts();
         self.shared.site_protection(content, false, url);
-        crate::blocker::webkit::scripts::install(
-            content,
-            &self.shared.blocker.borrow(),
-            false,
-            self.shared.settings.borrow().block_youtube_video_ads,
-        );
+        self.shared.install_protection_scripts(content, false);
     }
 
     pub(in crate::linux::browser) fn refresh_app_protection(&self) {
