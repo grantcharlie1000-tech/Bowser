@@ -1824,6 +1824,27 @@ def caption_test(root, base):
             xdo("mousemove", str(close), "24", "click", "1")
     print("Page and window buttons with narrow left and right sidebars passed", flush=True)
 
+    for layout in ("horizontal", "tabs-top", "single-row"):
+        data = root / f"Compact caption {layout}"
+        data.mkdir()
+        (data / "settings.txt").write_text(f"tab_layout={layout}\n")
+        (data / "import-offer.txt").write_text("answered\n")
+        with start("--data-dir", data, base + "/caption") as proc:
+            wid = window(proc, "A long page title")
+            address_y = accessible("Address and search bar", "entry")[1]
+            tab_y = accessible(re.compile("A long page title.*"), "page tab")[1]
+            page_y = accessible("Click near the sidebar", "button")[1]
+            if layout == "single-row":
+                assert abs(address_y - tab_y) < 12, (layout, address_y, tab_y)
+            else:
+                delta = tab_y - address_y if layout == "horizontal" else address_y - tab_y
+                assert 24 <= delta <= 37, (layout, address_y, tab_y)
+            assert 20 <= page_y - max(address_y, tab_y) <= 52, (layout, page_y, address_y, tab_y)
+            width = int(re.search(r"^WIDTH=(\d+)$", xdo("getwindowgeometry", "--shell", wid), re.M)[1])
+            xdo("mousemove", "--window", wid, str(width - 16), "17", "click", "1")
+            until(lambda: proc.poll() is not None, f"close button in {layout}")
+    print("Compact horizontal rows and window buttons passed", flush=True)
+
 
 def layout_test(root, base):
     data = root / "Compact sidebar"
