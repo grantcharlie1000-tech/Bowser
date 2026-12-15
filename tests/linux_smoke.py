@@ -146,7 +146,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             body = b"""<title>Login fixture</title><style>body{margin:60px}input{width:240px;height:36px}</style>
                 <form onsubmit="event.preventDefault();document.title='Submitted'">
-                <input id="u" autocomplete="username" placeholder="Username">
+                <input id="u" autocomplete="username" placeholder="Username" aria-label="Fixture username">
                 <input id="p" type="password" autocomplete="current-password" placeholder="Password">
                 <button type="submit">Sign in</button></form>
                 <script>
@@ -382,7 +382,7 @@ def key(*keys):
     xdo("key", "--delay", "70", *keys)
 
 
-def accessible(name, role=None, visible=True, focused=False, value=None):
+def accessible(name, role=None, visible=True, focused=False, value=None, bounds=False):
     # Query WebKitGTK's actual accessibility tree. The same check covers the actions'
     # accessible names, the HTML handoff and a variety of system fonts and themes.
     import gi
@@ -408,6 +408,8 @@ def accessible(name, role=None, visible=True, focused=False, value=None):
                     return
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
+                    if bounds:
+                        return rect.x, rect.y, rect.width, rect.height
                     return rect.x + rect.width // 2, rect.y + rect.height // 2
             for i in range(node.get_child_count()):
                 pos = find(node.get_child_at_index(i), depth + 1)
@@ -1107,10 +1109,11 @@ def vault_test(root, base):
             key("ctrl+shift+w")
         with start("--data-dir", data, origin + "/login", env=env) as proc:
             window(proc, "Login fixture")
-            time.sleep(1.5)
-            xdo("mousemove", "144", "170", "click", "1")
-            time.sleep(0.7)
-            xdo("mousemove", "286", "167", "click", "1")
+            # Open the real in-field chooser through its supported keyboard
+            # gesture; its overlay position varies with WebKit and chrome size.
+            press_control("Fixture username", "entry")
+            accessible("Fixture username", "entry", focused=True)
+            key("Down")
             accessible("BowserTest", "button", visible=False)
             key("Return")
             window(proc, "Filled login")
@@ -1264,8 +1267,10 @@ def app_test(root, base):
         key("ctrl+plus")
         until(lambda: prefs.exists() and "zoom=110" in prefs.read_text(), "panel zoom")
         # GTK exposes zero screen coordinates for native controls under Xvfb.
-        # The default dock is on the left and 340 px wide.
-        xdo("mousemove", "286", "111", "click", "1")
+        # The default dock is on the left and 340 px wide. Anchor its
+        # header to the actual viewport edge instead of the old toolbar height.
+        _, top, _, _ = accessible(re.compile(r"Panel 1 \d+x\d+"), "document web", bounds=True)
+        xdo("mousemove", "286", str(top + 20), "click", "1")
         press_control("Mute app", "menu item")
         until(lambda: "muted=true" in prefs.read_text(), "panel mute")
         drag(342, 246, 75, 0)
@@ -1511,12 +1516,31 @@ def compositor_test(root, base):
             "import", "-window", "root", "-crop", f"1x1+{x}+{y}", "-depth", "8", "rgb:-",
         ])
 
-    def translucent():
-        r, g, b = pixel(1031, 18)
-        return r > 225 and 170 < g < 215 and 170 < b < 215
+    def toolbar_sample(wid):
+        # Sample the caption background, not an icon or a fixed desktop
+        # coordinate that can land outside a restored window.
+        g = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", wid).splitlines())
+        x, y = int(g["X"]), int(g["Y"])
+        width = int(g["WIDTH"])
+        pixels = subprocess.check_output([
+            "import", "-window", "root", "-crop",
+            f"64x12+{x + width - 85}+{y + 10}", "-depth", "8", "rgb:-",
+        ])
+        assert len(pixels) == 64 * 12 * 3, (g, len(pixels))
+        return tuple(sorted(pixels[channel::3])[64 * 12 // 2] for channel in range(3))
 
-    def solid():
-        return min(pixel(1031, 18)) > 230
+    def expect_toolbar(wid, translucent, name):
+        recent = []
+        def matches():
+            r, g, b = toolbar_sample(wid)
+            recent[:] = [(r, g, b)]
+            if translucent:
+                return r > 225 and 170 < g < 215 and 170 < b < 215
+            return min(r, g, b) > 230
+        try:
+            until(matches, name)
+        except AssertionError as error:
+            raise AssertionError(f"{error}: caption background RGB {recent}") from error
 
     def compositor():
         return subprocess.Popen(["xcompmgr", "-n"])
@@ -1535,22 +1559,22 @@ def compositor_test(root, base):
     try:
         until(lambda: pixel(1224, 50) == bytes((239, 0, 0)), "test background")
         with start("--data-dir", data, base + "/page.html", env=env) as proc:
-            window(proc, "Agent fixture")
+            wid = window(proc, "Agent fixture")
             accessible("Address and search bar")
-            until(solid, "solid toolbar without a compositor")
+            expect_toolbar(wid, False, "solid toolbar without a compositor")
             manager = compositor()
-            until(translucent, "translucent toolbar")
+            expect_toolbar(wid, True, "translucent toolbar")
             assert min(pixel(1012, 551)) > 250, "Websites must stay opaque"
             terminate(manager)
-            until(solid, "solid fallback after losing the compositor")
+            expect_toolbar(wid, False, "solid fallback after losing the compositor")
             manager = compositor()
-            until(translucent, "translucent toolbar after compositor restart")
+            expect_toolbar(wid, True, "translucent toolbar after compositor restart")
             key("ctrl+shift+w")
         env["BOWSER_FORCE_SOLID"] = "1"
         with start("--data-dir", data, base + "/page.html", env=env) as proc:
-            window(proc, "Agent fixture")
+            wid = window(proc, "Agent fixture")
             accessible("Address and search bar")
-            until(solid, "forced solid toolbar")
+            expect_toolbar(wid, False, "forced solid toolbar")
             key("ctrl+shift+w")
     finally:
         if manager:
@@ -1709,15 +1733,19 @@ def hover_test(root, base):
     )
     with start("--data-dir", data) as proc:
         window(proc, "Panel 1 ")
-        accessible("Colour pages", "button")
-        xdo("mousemove", "14", "70")
+        x, y = accessible("Colour pages", "button")
+        xdo("mousemove", str(x), str(y))
         press_control("Group name", "entry")
         key("ctrl+a")
         xdo("type", "--delay", "15", "--", "Sample group")
         press_control("Blue", "toggle button")
         press_control("Panel 2", "list item")
         window(proc, "Panel 2 ")
-        xdo("mousemove", "131", "70")
+        # Memory cards deliberately appear only for inactive tabs.
+        xdo("mousemove", "500", "350")
+        time.sleep(0.3)
+        x, y = accessible(re.compile("Panel 1 .*"), "page tab")
+        xdo("mousemove", str(x), str(y))
         accessible(re.compile(r"Web process memory [0-9.]+ [MG]B"))
         key("alt+F4")
     assert "tabgroup\t1\t5\t0\tSample group" in session.read_text()
@@ -1824,6 +1852,27 @@ def caption_test(root, base):
             xdo("mousemove", str(close), "24", "click", "1")
     print("Page and window buttons with narrow left and right sidebars passed", flush=True)
 
+    for layout in ("horizontal", "tabs-top", "single-row"):
+        data = root / f"Compact caption {layout}"
+        data.mkdir()
+        (data / "settings.txt").write_text(f"tab_layout={layout}\n")
+        (data / "import-offer.txt").write_text("answered\n")
+        with start("--data-dir", data, base + "/caption") as proc:
+            wid = window(proc, "A long page title")
+            address_y = accessible("Address and search bar", "entry")[1]
+            tab_y = accessible(re.compile("A long page title.*"), "page tab")[1]
+            page_y = accessible("Click near the sidebar", "button")[1]
+            if layout == "single-row":
+                assert abs(address_y - tab_y) < 12, (layout, address_y, tab_y)
+            else:
+                delta = tab_y - address_y if layout == "horizontal" else address_y - tab_y
+                assert 24 <= delta <= 37, (layout, address_y, tab_y)
+            assert 20 <= page_y - max(address_y, tab_y) <= 52, (layout, page_y, address_y, tab_y)
+            width = int(re.search(r"^WIDTH=(\d+)$", xdo("getwindowgeometry", "--shell", wid), re.M)[1])
+            xdo("mousemove", "--window", wid, str(width - 16), "17", "click", "1")
+            until(lambda: proc.poll() is not None, f"close button in {layout}")
+    print("Compact horizontal rows and window buttons passed", flush=True)
+
 
 def layout_test(root, base):
     data = root / "Compact sidebar"
@@ -1905,7 +1954,8 @@ def tiling_test(root, base):
         until(lambda: dimensions()[0] > 900, "untile")
         # Hold a second tab over the right edge. WebKitGTK emits a synthetic
         # buttonless move inside the strip before the real pointer-up.
-        drag(550, 70, 515, 365)
+        tab_x, tab_y = accessible(re.compile("Panel 2 .*"), "page tab")
+        drag(tab_x, tab_y, 1065 - tab_x, 435 - tab_y)
         window(proc, "Panel 2 ")
         until(lambda: dimensions()[0] < 700, "split by dropping a tab")
         key("ctrl+shift+backslash")
@@ -1917,13 +1967,14 @@ def tiling_test(root, base):
         key("ctrl+t")
         visit(base + "/tile4")
         window(proc, "Panel 4 ")
+        _, page_top, _, page_height = accessible(re.compile(r"Panel 4 \d+x\d+"), "document web", bounds=True)
         key("ctrl+F7")
         until(lambda: dimensions()[0] < 700 and dimensions()[1] < 420, "grid")
         # Window height includes the toolbar. Each tile also has a title bar.
         first_w, first_h = dimensions()
         drag(first_w, 220, -100, 0)
         until(lambda: dimensions()[0] < first_w - 70, "resize columns")
-        drag(190, 435, 0, 80)
+        drag(190, page_top + page_height // 2, 0, 80)
         until(lambda: dimensions()[1] > first_h + 60, "resize rows")
         key("ctrl+shift+Right", "ctrl+shift+Down")
         window(proc, "Panel 3 ")
@@ -1954,8 +2005,10 @@ def transfer_test(root, base):
     (data / "import-offer.txt").write_text("answered\n")
 
     def drag(x):
-        xdo("mousemove", "186", "70", "mousedown", "1")
-        for i, j in [(192, 70), (202, 81), (230, 108), (320, 200), (486, 283), (732, 380), (x, 346)]:
+        tab_x, y = accessible(re.compile("Panel 1 .*"), "page tab")
+        xdo("mousemove", str(tab_x), str(y), "mousedown", "1")
+        for i, j in [(tab_x + 6, y), (tab_x + 16, y + 11), (tab_x + 44, y + 38),
+                     (320, 200), (486, 283), (732, 380), (x, 346)]:
             xdo("mousemove", str(i), str(j))
             time.sleep(0.10)
         # A held tab stays with the pointer, even when held still outside the window.
@@ -2123,6 +2176,7 @@ if __name__ == "__main__":
             welcome_test(Path(temp), url)
             wayland_test(Path(temp), url)
             compositor_test(Path(temp), url)
+            caption_test(Path(temp), url)
             appearance_test(Path(temp), url)
             privacy_test(Path(temp), url)
             vault_test(Path(temp), url)
@@ -2139,7 +2193,6 @@ if __name__ == "__main__":
             autohide_test(Path(temp), url)
             presets_test(Path(temp), url)
             settings_address_test(Path(temp), url)
-            caption_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
             transfer_test(Path(temp), url)

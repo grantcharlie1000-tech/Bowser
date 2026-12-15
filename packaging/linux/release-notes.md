@@ -1,6 +1,6 @@
 Bowser for Linux uses the shared Bowser interface with GTK 4 and WebKitGTK 6.0.
 
-Revision 4 fixes area screenshots on GTK 4.24. On CachyOS or Arch Linux, download the `.pkg.tar.zst` and its matching `.sha256` file. Follow the [pacman installation steps](https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md#cachyos-and-arch-linux).
+Revision 5 keeps the Linux title buttons aligned with compact toolbar and tab rows. On CachyOS or Arch Linux, download the `.pkg.tar.zst` and its matching `.sha256` file. Follow the [pacman installation steps](https://github.com/grantcharlie1000-tech/Bowser/blob/linux-support/docs/linux.md#cachyos-and-arch-linux).
 
 - Manage tabs, groups, workspaces, split views, sidebar apps and shortcuts.
 - Use reader view, translation, picture in picture, feeds, notes and screenshots. Search for `ocr` in Quick Commands to read visible text with local Tesseract.

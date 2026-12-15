@@ -194,7 +194,7 @@ impl Browser {
             return;
         };
         self.title_clicks();
-        self.address_host.set_height_request(36);
+        self.address_host.set_height_request(30);
         let add = button("list-add-symbolic", "New tab (Ctrl+T)");
         add.set_halign(gtk::Align::End);
         add.set_valign(gtk::Align::Center);

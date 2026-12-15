@@ -9,6 +9,9 @@ use crate::{
 };
 use gtk::{Align, Revealer, RevealerTransitionType as Slide};
 
+// The toolbar document uses a 30 px row; leave 2 px above and below it.
+const CHROME_ROW_HEIGHT: i32 = 34;
+
 pub(super) struct Chrome {
     root: gtk::Box,
     header: Revealer,
@@ -61,6 +64,7 @@ impl Chrome {
         title.add_css_class("bowser-header");
         let buttons = gtk::WindowControls::new(gtk::PackType::End);
         buttons.set_decoration_layout(Some(":minimize,maximize,close"));
+        buttons.set_valign(Align::Center);
         let label = gtk::Label::builder()
             .hexpand(true)
             .margin_start(8)
@@ -215,8 +219,8 @@ impl Browser {
             c.allow && bars.has_bookmarks.get() && (!c.plan.bookmarks || shown.contains(mark_zone));
         let header_h = if c.zen {
             82
-        } else if c.html {
-            50
+        } else if self.html_controls() {
+            CHROME_ROW_HEIGHT
         } else {
             self.header.measure(Vertical, -1).1.max(42)
         };
@@ -240,6 +244,19 @@ impl Browser {
                 !c.plan.top || top_shown
             };
         let address_bottom = !c.zen && c.arrangement.address_bar_at_bottom();
+        let caption_on_tabs = caption
+            && !title
+            && tabs
+            && !c.vertical
+            && !c.bottom
+            && (c.tabs_first || c.single || !header || address_bottom);
+        let caption_on_header = caption && !title && !caption_on_tabs && header && !address_bottom;
+        let separate_caption = caption && !c.zen && !caption_on_tabs && !caption_on_header;
+        let top_title = if separate_caption {
+            title_h.max(CHROME_ROW_HEIGHT)
+        } else {
+            0
+        };
         let pinned_header =
             if header && !c.hide_header && !c.zen && c.arrangement.address_bar_visible {
                 header_h
@@ -256,11 +273,7 @@ impl Browser {
         } else {
             0
         };
-        let pinned_title = if caption && !c.zen && !c.plan.top {
-            title_h
-        } else {
-            0
-        };
+        let pinned_title = if !c.plan.top { top_title } else { 0 };
         let pinned_marks = if marks && !c.plan.bookmarks { 28 } else { 0 };
         let root = &bars.root;
         root.set_margin_top(
@@ -299,21 +312,16 @@ impl Browser {
         });
         let caption_h = if title {
             title_h
-        } else if c.tabs_first {
+        } else if caption_on_tabs {
             tab_h
         } else {
-            header_h
+            CHROME_ROW_HEIGHT
         };
         bars.title.set_size_request(column, caption_h);
-        let top_title = if caption { title_h } else { 0 };
         self.stack_toolbar(c.zen);
         self.header.set_size_request(column, header_h);
         self.address_host
-            .set_margin_end(if title || c.tabs_first || c.single {
-                0
-            } else {
-                buttons_w
-            });
+            .set_margin_end(if caption_on_header { buttons_w } else { 0 });
         bars.header
             .set_halign(if c.zen { side } else { Align::Fill });
         bars.header.set_valign(if address_bottom {
@@ -357,18 +365,10 @@ impl Browser {
                     top_address
                 }
         });
-        self.tab_host.set_margin_end(if c.tabs_first || c.single {
-            buttons_w
-        } else {
-            0
-        });
-        self.tab_host.set_height_request(if c.vertical {
-            -1
-        } else if c.single {
-            tab_h
-        } else {
-            40
-        });
+        self.tab_host
+            .set_margin_end(if caption_on_tabs { buttons_w } else { 0 });
+        self.tab_host
+            .set_height_request(if c.vertical { -1 } else { tab_h });
         let side_slide = if c.right {
             Slide::SlideLeft
         } else {
@@ -452,7 +452,7 @@ impl Browser {
 
     fn tab_height(&self) -> i32 {
         if self.shared.ui.is_some() && self.html_controls() {
-            40
+            CHROME_ROW_HEIGHT
         } else {
             46
         }
