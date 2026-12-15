@@ -1109,11 +1109,11 @@ def vault_test(root, base):
             key("ctrl+shift+w")
         with start("--data-dir", data, origin + "/login", env=env) as proc:
             window(proc, "Login fixture")
-            x, y, width, height = accessible("Fixture username", "entry", bounds=True)
-            center_y = str(y + height // 2)
-            xdo("mousemove", str(x + width // 3), center_y, "click", "1")
-            time.sleep(0.7)
-            xdo("mousemove", str(x + width - 18), center_y, "click", "1")
+            # Open the real in-field chooser through its supported keyboard
+            # gesture; its overlay position varies with WebKit and chrome size.
+            press_control("Fixture username", "entry")
+            accessible("Fixture username", "entry", focused=True)
+            key("Down")
             accessible("BowserTest", "button", visible=False)
             key("Return")
             window(proc, "Filled login")
