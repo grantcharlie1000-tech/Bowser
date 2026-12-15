@@ -146,7 +146,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             body = b"""<title>Login fixture</title><style>body{margin:60px}input{width:240px;height:36px}</style>
                 <form onsubmit="event.preventDefault();document.title='Submitted'">
-                <input id="u" autocomplete="username" placeholder="Username">
+                <input id="u" autocomplete="username" placeholder="Username" aria-label="Fixture username">
                 <input id="p" type="password" autocomplete="current-password" placeholder="Password">
                 <button type="submit">Sign in</button></form>
                 <script>
@@ -382,7 +382,7 @@ def key(*keys):
     xdo("key", "--delay", "70", *keys)
 
 
-def accessible(name, role=None, visible=True, focused=False, value=None):
+def accessible(name, role=None, visible=True, focused=False, value=None, bounds=False):
     # Query WebKitGTK's actual accessibility tree. The same check covers the actions'
     # accessible names, the HTML handoff and a variety of system fonts and themes.
     import gi
@@ -408,6 +408,8 @@ def accessible(name, role=None, visible=True, focused=False, value=None):
                     return
                 rect = node.get_extents(Atspi.CoordType.SCREEN)
                 if not visible or (rect.width > 0 and rect.height > 0 and 0 <= rect.y < 755):
+                    if bounds:
+                        return rect.x, rect.y, rect.width, rect.height
                     return rect.x + rect.width // 2, rect.y + rect.height // 2
             for i in range(node.get_child_count()):
                 pos = find(node.get_child_at_index(i), depth + 1)
@@ -1107,10 +1109,11 @@ def vault_test(root, base):
             key("ctrl+shift+w")
         with start("--data-dir", data, origin + "/login", env=env) as proc:
             window(proc, "Login fixture")
-            time.sleep(1.5)
-            xdo("mousemove", "144", "170", "click", "1")
+            x, y, width, height = accessible("Fixture username", "entry", bounds=True)
+            center_y = str(y + height // 2)
+            xdo("mousemove", str(x + width // 3), center_y, "click", "1")
             time.sleep(0.7)
-            xdo("mousemove", "286", "167", "click", "1")
+            xdo("mousemove", str(x + width - 18), center_y, "click", "1")
             accessible("BowserTest", "button", visible=False)
             key("Return")
             window(proc, "Filled login")
@@ -1264,8 +1267,10 @@ def app_test(root, base):
         key("ctrl+plus")
         until(lambda: prefs.exists() and "zoom=110" in prefs.read_text(), "panel zoom")
         # GTK exposes zero screen coordinates for native controls under Xvfb.
-        # The default dock is on the left and 340 px wide.
-        xdo("mousemove", "286", "111", "click", "1")
+        # The default dock is on the left and 340 px wide. Anchor its
+        # header to the actual viewport edge instead of the old toolbar height.
+        _, top, _, _ = accessible(re.compile(r"Panel 1 \d+x\d+"), "document web", bounds=True)
+        xdo("mousemove", "286", str(top + 20), "click", "1")
         press_control("Mute app", "menu item")
         until(lambda: "muted=true" in prefs.read_text(), "panel mute")
         drag(342, 246, 75, 0)
@@ -1728,15 +1733,16 @@ def hover_test(root, base):
     )
     with start("--data-dir", data) as proc:
         window(proc, "Panel 1 ")
-        accessible("Colour pages", "button")
-        xdo("mousemove", "14", "70")
+        x, y = accessible("Colour pages", "button")
+        xdo("mousemove", str(x), str(y))
         press_control("Group name", "entry")
         key("ctrl+a")
         xdo("type", "--delay", "15", "--", "Sample group")
         press_control("Blue", "toggle button")
         press_control("Panel 2", "list item")
         window(proc, "Panel 2 ")
-        xdo("mousemove", "131", "70")
+        x, y = accessible(re.compile("Panel 2 .*"), "page tab")
+        xdo("mousemove", str(x), str(y))
         accessible(re.compile(r"Web process memory [0-9.]+ [MG]B"))
         key("alt+F4")
     assert "tabgroup\t1\t5\t0\tSample group" in session.read_text()
@@ -1994,8 +2000,9 @@ def transfer_test(root, base):
     (data / "import-offer.txt").write_text("answered\n")
 
     def drag(x):
-        xdo("mousemove", "186", "70", "mousedown", "1")
-        for i, j in [(192, 70), (202, 81), (230, 108), (320, 200), (486, 283), (732, 380), (x, 346)]:
+        _, y = accessible(re.compile("Panel 1 .*"), "page tab")
+        xdo("mousemove", "186", str(y), "mousedown", "1")
+        for i, j in [(192, y), (202, y + 11), (230, y + 38), (320, 200), (486, 283), (732, 380), (x, 346)]:
             xdo("mousemove", str(i), str(j))
             time.sleep(0.10)
         # A held tab stays with the pointer, even when held still outside the window.
@@ -2163,6 +2170,7 @@ if __name__ == "__main__":
             welcome_test(Path(temp), url)
             wayland_test(Path(temp), url)
             compositor_test(Path(temp), url)
+            caption_test(Path(temp), url)
             appearance_test(Path(temp), url)
             privacy_test(Path(temp), url)
             vault_test(Path(temp), url)
@@ -2179,7 +2187,6 @@ if __name__ == "__main__":
             autohide_test(Path(temp), url)
             presets_test(Path(temp), url)
             settings_address_test(Path(temp), url)
-            caption_test(Path(temp), url)
             layout_test(Path(temp), url)
             tiling_test(Path(temp), url)
             transfer_test(Path(temp), url)
