@@ -1954,7 +1954,8 @@ def tiling_test(root, base):
         until(lambda: dimensions()[0] > 900, "untile")
         # Hold a second tab over the right edge. WebKitGTK emits a synthetic
         # buttonless move inside the strip before the real pointer-up.
-        drag(550, 70, 515, 365)
+        tab_x, tab_y = accessible(re.compile("Panel 2 .*"), "page tab")
+        drag(tab_x, tab_y, 1065 - tab_x, 435 - tab_y)
         window(proc, "Panel 2 ")
         until(lambda: dimensions()[0] < 700, "split by dropping a tab")
         key("ctrl+shift+backslash")
@@ -1966,13 +1967,14 @@ def tiling_test(root, base):
         key("ctrl+t")
         visit(base + "/tile4")
         window(proc, "Panel 4 ")
+        _, page_top, _, page_height = accessible(re.compile(r"Panel 4 \d+x\d+"), "document web", bounds=True)
         key("ctrl+F7")
         until(lambda: dimensions()[0] < 700 and dimensions()[1] < 420, "grid")
         # Window height includes the toolbar. Each tile also has a title bar.
         first_w, first_h = dimensions()
         drag(first_w, 220, -100, 0)
         until(lambda: dimensions()[0] < first_w - 70, "resize columns")
-        drag(190, 435, 0, 80)
+        drag(190, page_top + page_height // 2, 0, 80)
         until(lambda: dimensions()[1] > first_h + 60, "resize rows")
         key("ctrl+shift+Right", "ctrl+shift+Down")
         window(proc, "Panel 3 ")
@@ -2003,9 +2005,10 @@ def transfer_test(root, base):
     (data / "import-offer.txt").write_text("answered\n")
 
     def drag(x):
-        _, y = accessible(re.compile("Panel 1 .*"), "page tab")
-        xdo("mousemove", "186", str(y), "mousedown", "1")
-        for i, j in [(192, y), (202, y + 11), (230, y + 38), (320, 200), (486, 283), (732, 380), (x, 346)]:
+        tab_x, y = accessible(re.compile("Panel 1 .*"), "page tab")
+        xdo("mousemove", str(tab_x), str(y), "mousedown", "1")
+        for i, j in [(tab_x + 6, y), (tab_x + 16, y + 11), (tab_x + 44, y + 38),
+                     (320, 200), (486, 283), (732, 380), (x, 346)]:
             xdo("mousemove", str(i), str(j))
             time.sleep(0.10)
         # A held tab stays with the pointer, even when held still outside the window.
