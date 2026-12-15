@@ -1741,7 +1741,10 @@ def hover_test(root, base):
         press_control("Blue", "toggle button")
         press_control("Panel 2", "list item")
         window(proc, "Panel 2 ")
-        x, y = accessible(re.compile("Panel 2 .*"), "page tab")
+        # Memory cards deliberately appear only for inactive tabs.
+        xdo("mousemove", "500", "350")
+        time.sleep(0.3)
+        x, y = accessible(re.compile("Panel 1 .*"), "page tab")
         xdo("mousemove", str(x), str(y))
         accessible(re.compile(r"Web process memory [0-9.]+ [MG]B"))
         key("alt+F4")
