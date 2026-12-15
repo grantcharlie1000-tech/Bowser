@@ -1511,12 +1511,31 @@ def compositor_test(root, base):
             "import", "-window", "root", "-crop", f"1x1+{x}+{y}", "-depth", "8", "rgb:-",
         ])
 
-    def translucent():
-        r, g, b = pixel(1031, 18)
-        return r > 225 and 170 < g < 215 and 170 < b < 215
+    def toolbar_sample(wid):
+        # Sample the caption background, not an icon or a fixed desktop
+        # coordinate that can land outside a restored window.
+        g = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", wid).splitlines())
+        x, y = int(g["X"]), int(g["Y"])
+        width = int(g["WIDTH"])
+        pixels = subprocess.check_output([
+            "import", "-window", "root", "-crop",
+            f"64x12+{x + width - 85}+{y + 10}", "-depth", "8", "rgb:-",
+        ])
+        assert len(pixels) == 64 * 12 * 3, (g, len(pixels))
+        return tuple(sorted(pixels[channel::3])[64 * 12 // 2] for channel in range(3))
 
-    def solid():
-        return min(pixel(1031, 18)) > 230
+    def expect_toolbar(wid, translucent, name):
+        recent = []
+        def matches():
+            r, g, b = toolbar_sample(wid)
+            recent[:] = [(r, g, b)]
+            if translucent:
+                return r > 225 and 170 < g < 215 and 170 < b < 215
+            return min(r, g, b) > 230
+        try:
+            until(matches, name)
+        except AssertionError as error:
+            raise AssertionError(f"{error}: caption background RGB {recent}") from error
 
     def compositor():
         return subprocess.Popen(["xcompmgr", "-n"])
@@ -1535,22 +1554,22 @@ def compositor_test(root, base):
     try:
         until(lambda: pixel(1224, 50) == bytes((239, 0, 0)), "test background")
         with start("--data-dir", data, base + "/page.html", env=env) as proc:
-            window(proc, "Agent fixture")
+            wid = window(proc, "Agent fixture")
             accessible("Address and search bar")
-            until(solid, "solid toolbar without a compositor")
+            expect_toolbar(wid, False, "solid toolbar without a compositor")
             manager = compositor()
-            until(translucent, "translucent toolbar")
+            expect_toolbar(wid, True, "translucent toolbar")
             assert min(pixel(1012, 551)) > 250, "Websites must stay opaque"
             terminate(manager)
-            until(solid, "solid fallback after losing the compositor")
+            expect_toolbar(wid, False, "solid fallback after losing the compositor")
             manager = compositor()
-            until(translucent, "translucent toolbar after compositor restart")
+            expect_toolbar(wid, True, "translucent toolbar after compositor restart")
             key("ctrl+shift+w")
         env["BOWSER_FORCE_SOLID"] = "1"
         with start("--data-dir", data, base + "/page.html", env=env) as proc:
-            window(proc, "Agent fixture")
+            wid = window(proc, "Agent fixture")
             accessible("Address and search bar")
-            until(solid, "forced solid toolbar")
+            expect_toolbar(wid, False, "forced solid toolbar")
             key("ctrl+shift+w")
     finally:
         if manager:
